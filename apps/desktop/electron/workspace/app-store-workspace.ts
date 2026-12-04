@@ -12,6 +12,7 @@ import type {
 } from "@pi-gui/session-driver";
 import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
 import type {
+  ChildThreadLink,
   CreateSessionInput,
   CreateWorktreeInput,
   DesktopAppState,
@@ -93,6 +94,8 @@ export interface WorkspaceOwnerHost {
     workspaceDefaults?: { readonly workspaceId: string; readonly chosen: ExtensionFlagValues },
   ): void;
   reloadTranscriptFromDriver(sessionRef: SessionRef): Promise<void>;
+  recordForkLink(link: ChildThreadLink): Promise<void>;
+  openForkedSessionInSidePane(parentRef: SessionRef, childRef: SessionRef): Promise<void>;
   setPendingAutoTitle(sessionRef: SessionRef, pending: PendingAutoTitle): void;
   getPendingAutoTitle(sessionRef: SessionRef): PendingAutoTitle | undefined;
   sendMessageToSession(

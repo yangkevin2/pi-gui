@@ -31,6 +31,9 @@ export interface WindowStateOwner {
   getSelectedTranscriptForView(view: DesktopAppViewState): Promise<SelectedTranscriptRecord | null>;
   subscribe(listener: (state: DesktopAppState) => void): () => void;
   subscribeToSelectedTranscript(listener: () => void): () => void;
+  subscribeToSessionTranscript?: (
+    listener: (record: SelectedTranscriptRecord) => void,
+  ) => () => void;
   subscribeToExtensionUi(listener: (update: SessionExtensionUiUpdate) => void): () => void;
   emit(): void;
   handleWindowActivation(): void;
@@ -81,6 +84,7 @@ export class WindowOwner {
   private readonly views = new Map<number, WindowViewState>();
   private readonly stopPublishingState = new Map<number, () => void>();
   private readonly stopPublishingTranscript = new Map<number, () => void>();
+  private readonly stopPublishingSessionTranscript = new Map<number, () => void>();
   private readonly stopPublishingExtensionUi = new Map<number, () => void>();
   private readonly stopTrackingActivation = new Map<number, () => void>();
   private readonly actionQueue = new SerializedActionQueue();
@@ -525,7 +529,18 @@ export class WindowOwner {
       this.lastPublishedTranscript.delete(webContentsId);
       this.stopPublishingState.get(webContentsId)?.();
       this.stopPublishingTranscript.get(webContentsId)?.();
+      this.stopPublishingSessionTranscript.get(webContentsId)?.();
       this.stopPublishingExtensionUi.get(webContentsId)?.();
+      if (this.stateOwner.subscribeToSessionTranscript) {
+        this.stopPublishingSessionTranscript.set(
+          webContentsId,
+          this.stateOwner.subscribeToSessionTranscript((record) => {
+            if (canPublishToWindow(window)) {
+              window.webContents.send(desktopIpc.sessionTranscriptChanged, record);
+            }
+          }),
+        );
+      }
       this.stopPublishingExtensionUi.set(
         webContentsId,
         this.stateOwner.subscribeToExtensionUi((update) => {
@@ -551,6 +566,8 @@ export class WindowOwner {
       this.stopPublishingState.delete(webContentsId);
       this.stopPublishingTranscript.get(webContentsId)?.();
       this.stopPublishingTranscript.delete(webContentsId);
+      this.stopPublishingSessionTranscript.get(webContentsId)?.();
+      this.stopPublishingSessionTranscript.delete(webContentsId);
       this.stopPublishingExtensionUi.get(webContentsId)?.();
       this.stopPublishingExtensionUi.delete(webContentsId);
     };

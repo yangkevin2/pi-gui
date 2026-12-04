@@ -123,6 +123,24 @@ export const desktopIpc = {
   selectedTranscriptRequest: "pi-gui:selected-transcript-request",
   selectedTranscriptChanged: "pi-gui:selected-transcript-changed",
   selectedTranscriptResend: "pi-gui:selected-transcript-resend",
+  sessionTranscriptRequest: "pi-gui:session-transcript-request",
+  sessionTranscriptChanged: "pi-gui:session-transcript-changed",
+  submitSessionMessage: "pi-gui:submit-session-message",
+  cancelSessionRun: "pi-gui:cancel-session-run",
+  steerSessionQueuedMessage: "pi-gui:steer-session-queued-message",
+  removeSessionQueuedMessage: "pi-gui:remove-session-queued-message",
+  pickSessionAttachments: "pi-gui:pick-session-attachments",
+  addSessionAttachments: "pi-gui:add-session-attachments",
+  removeSessionAttachment: "pi-gui:remove-session-attachment",
+  createThreadCategory: "pi-gui:create-thread-category",
+  renameThreadCategory: "pi-gui:rename-thread-category",
+  deleteThreadCategory: "pi-gui:delete-thread-category",
+  setThreadCategoryCollapsed: "pi-gui:set-thread-category-collapsed",
+  assignThreadCategory: "pi-gui:assign-thread-category",
+  openThreadInSidePane: "pi-gui:open-thread-in-side-pane",
+  activateSidePaneTab: "pi-gui:activate-side-pane-tab",
+  closeSidePaneTab: "pi-gui:close-side-pane-tab",
+  setSidePaneOpen: "pi-gui:set-side-pane-open",
   extensionUiChanged: "pi-gui:extension-ui-changed",
   appCommand: "pi-gui:app-command",
   workspacePicked: "pi-gui:workspace-picked",
@@ -733,6 +751,45 @@ export interface PiDesktopApi {
   getSelectedTranscript(): Promise<SelectedTranscriptRecord | null>;
   onSelectedTranscriptChanged(listener: PiDesktopSelectedTranscriptListener): () => void;
   resendSelectedTranscript(): void;
+  getSessionTranscript(target: WorkspaceSessionTarget): Promise<SelectedTranscriptRecord | null>;
+  onSessionTranscriptChanged(
+    listener: (record: SelectedTranscriptRecord) => void,
+  ): () => void;
+  submitSessionMessage(
+    target: WorkspaceSessionTarget,
+    text: string,
+    options?: { readonly deliverAs?: "steer" | "followUp" },
+  ): Promise<DesktopAppState>;
+  cancelSessionRun(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  steerSessionQueuedMessage(
+    target: WorkspaceSessionTarget,
+    messageId: string,
+  ): Promise<DesktopAppState>;
+  removeSessionQueuedMessage(
+    target: WorkspaceSessionTarget,
+    messageId: string,
+  ): Promise<DesktopAppState>;
+  pickSessionAttachments(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  addSessionAttachments(
+    target: WorkspaceSessionTarget,
+    attachments: readonly ComposerAttachment[],
+  ): Promise<DesktopAppState>;
+  removeSessionAttachment(
+    target: WorkspaceSessionTarget,
+    attachmentId: string,
+  ): Promise<DesktopAppState>;
+  createThreadCategory(name: string): Promise<DesktopAppState>;
+  renameThreadCategory(categoryId: string, name: string): Promise<DesktopAppState>;
+  deleteThreadCategory(categoryId: string): Promise<DesktopAppState>;
+  setThreadCategoryCollapsed(categoryId: string, collapsed: boolean): Promise<DesktopAppState>;
+  assignThreadCategory(
+    target: WorkspaceSessionTarget,
+    categoryId: string | null,
+  ): Promise<DesktopAppState>;
+  openThreadInSidePane(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  activateSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  closeSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  setSidePaneOpen(open: boolean): Promise<DesktopAppState>;
   onExtensionUiChanged(listener: PiDesktopExtensionUiListener): () => void;
   onCommand(listener: (command: PiDesktopCommand) => void): () => void;
   onWorkspacePicked(listener: (workspaceId: string) => void): () => void;

@@ -35,6 +35,9 @@ import { useExtensionHostActions } from "../features/extensions/use-extension-ho
 import { useExtensionToolLabels } from "../features/extensions/extension-tool-labels";
 import { useSidePanelTabHintsVisible } from "../features/workbench/side-panel-tab-hints";
 import { Workbench } from "../features/workbench/workbench";
+import { SideChatPane } from "../features/side-pane/side-chat-pane";
+import { sidePaneForSession } from "../../contracts/fork-layout";
+import { ForkIcon } from "../ui/icons";
 import { renderBuiltinToolPanel } from "../features/workbench/builtin-tools";
 import { useWorkbenchWidth } from "../features/workbench/use-workbench-width";
 import type { WorkspaceFileLine } from "../features/conversation/workspace-file-line";
@@ -568,6 +571,7 @@ export default function App() {
     updateSnapshot,
     scheduledTasks: snapshot?.scheduledTasks ?? [],
     sidebarCollapsed: snapshot?.sidebarCollapsed ?? false,
+    forkLayout: snapshot?.forkLayout,
     openScheduledEditor: setScheduledEditor,
     flushComposerDraft,
   });
@@ -785,9 +789,13 @@ export default function App() {
   const filesWorktree = filesWorkspace
     ? linkedWorktreeByWorkspaceId.get(filesWorkspace.id)
     : undefined;
+  const activeSidePane = sidePaneForSession(snapshot.forkLayout, selectedSessionKey);
+  const sideChatVisible = snapshot.activeView === "threads" && activeSidePane.open;
+  const sideChatTabCount = activeSidePane.tabs.length;
   const mainClassName = [
     "main",
     sidePanelVisible ? "main--with-side-panel" : "",
+    sideChatVisible ? "main--with-side-chat" : "",
     snapshot.startupDiagnostics.length > 0 ? "main--with-startup-diagnostics" : "",
   ]
     .filter(Boolean)
@@ -1033,9 +1041,36 @@ export default function App() {
           panelAvailable={sidePanelAvailable}
           panelVisible={sidePanelVisible}
           editorControl={
-            selectedWorkspace ? (
-              <OpenInEditorButton state={openInEditor} onOpenFolder={openSelectedWorkspaceFolder} />
-            ) : undefined
+            <>
+              {snapshot.activeView === "threads" && selectedWorkspace && selectedSession ? (
+                <button
+                  type="button"
+                  aria-label={sideChatVisible ? "Hide side chats" : "Open side chats"}
+                  aria-pressed={sideChatVisible}
+                  title={sideChatVisible ? "Hide side chats pane" : "Open side chats pane"}
+                  data-testid="toggle-side-chats"
+                  className={`icon-button topbar__icon${sideChatVisible ? " icon-button--active" : ""}`}
+                  onClick={() => {
+                    void updateSnapshot(setSnapshot, () =>
+                      api.setSidePaneOpen(!sideChatVisible),
+                    ).catch((error: unknown) => {
+                      console.error("[renderer] setSidePaneOpen failed", error);
+                    });
+                  }}
+                >
+                  <ForkIcon />
+                  {sideChatTabCount > 0 ? (
+                    <span className="topbar__side-chat-badge">{sideChatTabCount}</span>
+                  ) : null}
+                </button>
+              ) : null}
+              {selectedWorkspace ? (
+                <OpenInEditorButton
+                  state={openInEditor}
+                  onOpenFolder={openSelectedWorkspaceFolder}
+                />
+              ) : null}
+            </>
           }
           onTogglePanel={commands.toggleSidePanel}
           sessionTitle={
@@ -1186,9 +1221,7 @@ export default function App() {
                     onExtensionAction={runExtensionCardAction}
                     extensionToolLabels={extensionToolLabels}
                     workspacePath={selectedWorkspace.path}
-                    onForkFromMessage={
-                      selectedSession.status === "running" ? undefined : openForkModal
-                    }
+                    onForkFromMessage={openForkModal}
                     scheduledOrigins={scheduledOrigins}
                     annotations={transcriptAnnotations}
                     platform={api?.platform ?? "linux"}
@@ -1339,6 +1372,19 @@ export default function App() {
             </section>
           )}
         </>
+        {sideChatVisible ? (
+          <SideChatPane
+            snapshot={snapshot}
+            api={api}
+            setSnapshot={setSnapshot}
+            updateSnapshot={updateSnapshot}
+            selectedWorkspace={selectedWorkspace}
+            selectedSession={selectedSession}
+            onFocusInMain={handleSelectSession}
+            onOpenSettings={openSettings}
+            onOpenWorkspaceFileLine={handleOpenWorkspaceFileLine}
+          />
+        ) : null}
         {sidePanelVisible && selectedWorkspace && selectedSession ? (
           <Workbench
             view={workbench.view}

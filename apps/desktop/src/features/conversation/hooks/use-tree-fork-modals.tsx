@@ -185,7 +185,7 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
   );
 
   const handleForkSubmit = useCallback(
-    (environment: NewThreadEnvironment) => {
+    (environment: NewThreadEnvironment, openInSidePane = false) => {
       if (!api || !selectedWorkspace || !selectedSession) {
         return;
       }
@@ -200,6 +200,7 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
         environment,
         sourceMessageIndex: forkModalState.sourceMessageIndex,
         position: "after",
+        ...(openInSidePane ? { openInSidePane: true } : {}),
       };
       setForkModalState((current) => ({ ...current, submitting: true, error: undefined }));
       void api

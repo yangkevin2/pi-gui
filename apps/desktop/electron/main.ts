@@ -1056,6 +1056,24 @@ app
       generateThreadTitleOverride: async (workspace, options) =>
         generateThreadTitleOverride?.(workspace, options),
     });
+    let lastBadgeCount = -1;
+    store.subscribe((state) => {
+      let unseenCount = 0;
+      for (const workspace of state.workspaces) {
+        for (const session of workspace.sessions) {
+          if (!session.archivedAt && session.hasUnseenUpdate) {
+            unseenCount += 1;
+          }
+        }
+      }
+      if (unseenCount === lastBadgeCount) return;
+      lastBadgeCount = unseenCount;
+      if (process.platform === "darwin" && app.dock) {
+        app.dock.setBadge(unseenCount > 0 ? String(unseenCount) : "");
+      } else {
+        app.setBadgeCount(unseenCount);
+      }
+    });
     protocol.handle(TOOL_IMAGE_SCHEME, (request) => store.transcriptImageResponse(request.url));
     windowOwner = new WindowOwner(store, {
       onActiveWindowChanged: (window) => {

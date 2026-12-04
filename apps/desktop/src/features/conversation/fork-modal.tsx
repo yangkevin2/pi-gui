@@ -10,7 +10,7 @@ interface ForkModalProps {
   /** Whether forking into a new worktree is available for the source workspace. */
   readonly canUseWorktree: boolean;
   readonly onClose: () => void;
-  readonly onSubmit: (environment: NewThreadEnvironment) => void;
+  readonly onSubmit: (environment: NewThreadEnvironment, openInSidePane?: boolean) => void;
 }
 
 export function ForkModal({
@@ -137,12 +137,21 @@ export function ForkModal({
                 Cancel
               </button>
               <button
+                className="button button--secondary"
+                data-testid="fork-modal-side-pane"
+                disabled={submitting}
+                type="button"
+                onClick={() => onSubmit(environment, true)}
+              >
+                {submitting ? "Forking…" : "Fork to side pane"}
+              </button>
+              <button
                 className="button button--primary"
                 data-fork-confirm="true"
                 data-testid="fork-modal-confirm"
                 disabled={submitting}
                 type="button"
-                onClick={() => onSubmit(environment)}
+                onClick={() => onSubmit(environment, false)}
               >
                 {submitting ? "Forking…" : "Fork thread"}
               </button>

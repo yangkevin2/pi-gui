@@ -1,0 +1,477 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test } from "@playwright/test";
+import type { SessionDriverEvent } from "@pi-gui/session-driver";
+import {
+  createNamedThread,
+  emitTestSessionEvent,
+  getDesktopState,
+  launchDesktop,
+  makeUserDataDir,
+  makeWorkspace,
+} from "../helpers/electron-app";
+import { appendMessagesToSessionFile, sessionFilePathFromCatalog } from "../helpers/session-file";
+
+test("categories, nested forks, geometry, live streaming, and per-thread side-chat lifecycle", async () => {
+  test.setTimeout(45_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("fork-layout-workspace");
+  let mainSessionId = "";
+  let mainWorkspaceId = "";
+
+  const firstRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await firstRun.firstWindow();
+    await createNamedThread(window, "Main task");
+    const initialState = await getDesktopState(window);
+    mainSessionId = initialState.selectedSessionId;
+    mainWorkspaceId = initialState.selectedWorkspaceId;
+
+    // 1. Create a sidebar category ("Waiting") and assign the main thread to it.
+    await window.getByRole("button", { name: "New category" }).click();
+    await window.getByLabel("New category name").fill("Waiting");
+    await window.getByRole("button", { name: "Add" }).click();
+    await expect(window.getByTestId("category-section")).toContainText("Waiting");
+
+    const mainRow = window.locator(`[data-session-id="${mainSessionId}"]`);
+    await mainRow.click({ button: "right" });
+    await window.getByRole("button", { name: 'Move to "Waiting"' }).click();
+    await expect(window.getByTestId("category-section")).toContainText("Main task");
+  } finally {
+    await firstRun.close();
+  }
+
+  // Append 14 long turns to the session file so the timeline definitely overflows the viewport.
+  const sessionFile = await sessionFilePathFromCatalog(userDataDir, {
+    workspaceId: mainWorkspaceId,
+    sessionId: mainSessionId,
+  });
+  const turns: { role: "user" | "assistant"; text: string }[] = [];
+  for (let i = 1; i <= 14; i += 1) {
+    turns.push({
+      role: "user",
+      text: `Question ${i}: checking long transcript scroll behavior and non-overlap geometry.`,
+    });
+    turns.push({
+      role: "assistant",
+      text: `Answer ${i}: This is a multi-line response verifying that the side-chat timeline stays strictly above the composer and scrolls cleanly to the bottom when opened.\n\n- Bullet A for turn ${i}\n- Bullet B for turn ${i}`,
+    });
+  }
+  await appendMessagesToSessionFile(sessionFile, turns);
+
+  const secondRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await secondRun.firstWindow();
+
+    // 2. Category survived restart.
+    await expect(window.getByTestId("category-section")).toContainText("Waiting");
+    await expect(window.getByTestId("category-section")).toContainText("Main task");
+
+    // 3. Open the right-hand side-chat split pane and fork the current thread into a side tab.
+    await window.getByTestId("toggle-side-chats").click();
+    const sidePane = window.getByTestId("side-chat-pane");
+    await expect(sidePane).toBeVisible();
+    await sidePane.getByRole("button", { name: "Fork current thread here" }).click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+
+    // Wait for the last turn to be rendered in the side pane.
+    await expect(sidePane).toContainText("Answer 14:");
+
+    // 4. Verify geometry: timeline stays strictly above composer (zero overlap),
+    //    is scrollable, is scrolled to the bottom, and has a visible left divider.
+    const timelineBox = await sidePane.locator(".timeline-pane").boundingBox();
+    const composerBox = await sidePane.locator(".composer").boundingBox();
+    expect(timelineBox).not.toBeNull();
+    expect(composerBox).not.toBeNull();
+    expect(timelineBox!.y + timelineBox!.height).toBeLessThanOrEqual(composerBox!.y + 2);
+
+    const scrollMetrics = await sidePane.locator(".timeline-pane").evaluate((el) => ({
+      scrollTop: el.scrollTop,
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    }));
+    expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight);
+    expect(scrollMetrics.scrollTop + scrollMetrics.clientHeight).toBeGreaterThanOrEqual(
+      scrollMetrics.scrollHeight - 40,
+    );
+
+    const borderLeft = await sidePane.evaluate((el) => {
+      const style = window.getComputedStyle(el);
+      return { width: parseFloat(style.borderLeftWidth), color: style.borderLeftColor };
+    });
+    expect(borderLeft.width).toBeGreaterThanOrEqual(1);
+    expect(borderLeft.color).not.toBe("rgba(0, 0, 0, 0)");
+
+    // 5. Verify fork-layout-state.json & sidebar de-duplication:
+    //    forked session is NOT duplicated in the left sidebar while open in the side pane.
+    const forkLayoutRaw = JSON.parse(
+      await readFile(join(userDataDir, "fork-layout-state.json"), "utf8"),
+    ) as {
+      version: number;
+      categories: { name: string }[];
+      forkLinks: { parentSessionId: string; childSessionId: string }[];
+      sidePaneBySession: Record<string, { open: boolean; tabs: { sessionId: string }[] }>;
+    };
+    const ownerKey = `${mainWorkspaceId}:${mainSessionId}`;
+    const ownerPane = forkLayoutRaw.sidePaneBySession[ownerKey];
+    const forkedSessionId = ownerPane!.tabs[0]!.sessionId;
+    expect(forkedSessionId).not.toBe(mainSessionId);
+    await expect(window.locator(`.sidebar [data-session-id="${forkedSessionId}"]`)).toHaveCount(0);
+
+    // 6. Verify live streaming updates + Working indicator in the side pane!
+    const stateBeforeRun = await getDesktopState(window);
+    const wsRecord = stateBeforeRun.workspaces.find((w) => w.id === mainWorkspaceId)!;
+    const forkedRef = { workspaceId: mainWorkspaceId, sessionId: forkedSessionId };
+    const wsRef = { workspaceId: wsRecord.id, path: wsRecord.path, displayName: wsRecord.name };
+    const runId = "side-run-1";
+    const startedAt = new Date().toISOString();
+
+    await emitTestSessionEvent(secondRun, {
+      type: "sessionUpdated",
+      sessionRef: forkedRef,
+      timestamp: startedAt,
+      runId,
+      snapshot: {
+        ref: forkedRef,
+        workspace: wsRef,
+        title: "Main task",
+        status: "running",
+        updatedAt: startedAt,
+        preview: "Working",
+        runningRunId: runId,
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "sessionUpdated" }>);
+
+    await emitTestSessionEvent(secondRun, {
+      type: "assistantDelta",
+      sessionRef: forkedRef,
+      timestamp: new Date().toISOString(),
+      runId,
+      text: "Live streamed side-chat reply!",
+    } satisfies Extract<SessionDriverEvent, { type: "assistantDelta" }>);
+
+    await expect(sidePane).toContainText("Live streamed side-chat reply!");
+
+    // Capture a real screenshot while the side pane is open with overflowing transcript + live delta!
+    await window.screenshot({ path: "/tmp/side-pane-verify.png" });
+
+    await emitTestSessionEvent(secondRun, {
+      type: "runCompleted",
+      sessionRef: forkedRef,
+      timestamp: new Date(Date.now() + 1_000).toISOString(),
+      runId,
+      snapshot: {
+        ref: forkedRef,
+        workspace: wsRef,
+        title: "Main task",
+        status: "idle",
+        updatedAt: new Date(Date.now() + 1_000).toISOString(),
+        preview: "Live streamed side-chat reply!",
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "runCompleted" }>);
+
+    // 7. Per-thread isolation: switching to a second main thread gives it its own closed side pane.
+    await createNamedThread(window, "Second task");
+    await expect(window.getByTestId("side-chat-pane")).toHaveCount(0);
+
+    // Switch back to Main task -> side pane returns with the forked tab!
+    await window.locator(`[data-session-id="${mainSessionId}"]`).click();
+    await expect(window.getByTestId("side-chat-pane")).toBeVisible();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+
+    // 8. Clicking "Sidebar" promotes the side tab to the left sidebar without archiving it.
+    await sidePane.getByRole("button", { name: "Sidebar", exact: true }).click();
+    await expect(window.locator(`.sidebar [data-session-id="${forkedSessionId}"]`)).toHaveCount(1);
+    const stateAfterPromote = await getDesktopState(window);
+    const promoted = stateAfterPromote.workspaces
+      .flatMap((w) => w.sessions)
+      .find((s) => s.id === forkedSessionId);
+    expect(promoted?.archivedAt).toBeUndefined();
+
+    // 9. Fork a second side tab and click its tab "×" -> closes AND archives it.
+    await window.getByTestId("toggle-side-chats").click();
+    await expect(sidePane).toBeVisible();
+    await sidePane.getByRole("button", { name: "Fork current thread here" }).click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+    const stateBeforeArchive = await getDesktopState(window);
+    const secondForkId =
+      stateBeforeArchive.forkLayout.sidePaneBySession[ownerKey]!.tabs[0]!.sessionId;
+    await sidePane.locator(".side-chat-pane__tab-close").click();
+    await expect(window.getByTestId("side-chat-pane")).toHaveCount(0);
+    const stateAfterArchive = await getDesktopState(window);
+    const archivedSession = stateAfterArchive.workspaces
+      .flatMap((w) => w.sessions)
+      .find((s) => s.id === secondForkId);
+    expect(archivedSession?.archivedAt).toBeTruthy();
+  } finally {
+    await secondRun.close();
+  }
+});
+
+test("multiple side-chat tabs, independent drafts, background streaming, queued messages, fork-while-running, category rename/collapse/delete, and ui-state v19 cleanliness", async () => {
+  test.setTimeout(60_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("fork-layout-multi-workspace");
+  let mainSessionId = "";
+  let mainWorkspaceId = "";
+
+  const seedRun = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await seedRun.firstWindow();
+    await createNamedThread(window, "Alpha thread");
+    const state = await getDesktopState(window);
+    mainSessionId = state.selectedSessionId;
+    mainWorkspaceId = state.selectedWorkspaceId;
+  } finally {
+    await seedRun.close();
+  }
+
+  const sessionFile = await sessionFilePathFromCatalog(userDataDir, {
+    workspaceId: mainWorkspaceId,
+    sessionId: mainSessionId,
+  });
+  await appendMessagesToSessionFile(sessionFile, [
+    { role: "user", text: "Seed question" },
+    { role: "assistant", text: "Seed answer" },
+  ]);
+
+  const run = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await run.firstWindow();
+    const ownerKey = `${mainWorkspaceId}:${mainSessionId}`;
+
+    // 1. Categories: create, rename, collapse/expand, assign, and delete.
+    await window.getByRole("button", { name: "New category" }).click();
+    await window.getByLabel("New category name").fill("Waiting");
+    await window.getByRole("button", { name: "Add" }).click();
+    await expect(window.getByTestId("category-section")).toContainText("Waiting");
+
+    await window.getByRole("button", { name: "Rename category Waiting" }).click();
+    await window.getByRole("textbox", { name: "Rename category Waiting" }).fill("In Progress");
+    await window.getByRole("button", { name: "Save" }).click();
+    await expect(window.getByTestId("category-section")).toContainText("In Progress");
+
+    // Assign thread to category, collapse category -> thread hidden, expand -> visible.
+    await window.locator(`.sidebar [data-session-id="${mainSessionId}"]`).click({ button: "right" });
+    await window.getByRole("button", { name: 'Move to "In Progress"' }).click();
+    await expect(window.getByTestId("category-section")).toContainText("Alpha thread");
+
+    await window.locator(".category-row .workspace-row__select").first().click();
+    await expect(window.locator(`.category-group [data-session-id="${mainSessionId}"]`)).toHaveCount(0);
+    await window.locator(".category-row .workspace-row__select").first().click();
+    await expect(window.locator(`.category-group [data-session-id="${mainSessionId}"]`)).toHaveCount(1);
+
+    // Delete category -> thread remains reachable in workspace list.
+    await window.getByRole("button", { name: "Delete category In Progress" }).click();
+    await expect(window.getByTestId("category-section")).toHaveCount(0);
+    await expect(window.locator(`.sidebar [data-session-id="${mainSessionId}"]`)).toHaveCount(1);
+
+    // 2. Multiple side-chat tabs on the same main thread + independent drafts.
+    await window.getByTestId("toggle-side-chats").click();
+    const sidePane = window.getByTestId("side-chat-pane");
+    await expect(sidePane).toBeVisible();
+
+    await sidePane.getByRole("button", { name: "Fork current thread here" }).click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+    await sidePane.getByRole("button", { name: "Fork current thread to side pane" }).click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(2);
+
+    const twoTabState = await getDesktopState(window);
+    const tabs = twoTabState.forkLayout.sidePaneBySession[ownerKey]!.tabs;
+    expect(tabs).toHaveLength(2);
+    const [tab1, tab2] = tabs as [
+      { workspaceId: string; sessionId: string },
+      { workspaceId: string; sessionId: string },
+    ];
+    expect(tab1.sessionId).not.toBe(tab2.sessionId);
+
+    // Type draft in Tab 2, switch to Tab 1, type draft in Tab 1, switch back to Tab 2.
+    const sideComposer = sidePane.getByTestId("composer");
+    await sideComposer.fill("Draft for tab two");
+    await sidePane.locator(".side-chat-pane__tab-select").nth(0).click();
+    await expect(sideComposer).toHaveValue("");
+    await sideComposer.fill("Draft for tab one");
+    await sidePane.locator(".side-chat-pane__tab-select").nth(1).click();
+    await expect(sideComposer).toHaveValue("Draft for tab two");
+
+    // 3. Background streaming into Tab 1 while Tab 2 is active.
+    const wsRecord = twoTabState.workspaces.find((w) => w.id === mainWorkspaceId)!;
+    const wsRef = { workspaceId: wsRecord.id, path: wsRecord.path, displayName: wsRecord.name };
+    const tab1Ref = { workspaceId: tab1.workspaceId, sessionId: tab1.sessionId };
+    const tab2Ref = { workspaceId: tab2.workspaceId, sessionId: tab2.sessionId };
+
+    await emitTestSessionEvent(run, {
+      type: "sessionUpdated",
+      sessionRef: tab1Ref,
+      timestamp: new Date().toISOString(),
+      runId: "bg-run-1",
+      snapshot: {
+        ref: tab1Ref,
+        workspace: wsRef,
+        title: "Alpha thread",
+        status: "running",
+        updatedAt: new Date().toISOString(),
+        preview: "Background running",
+        runningRunId: "bg-run-1",
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "sessionUpdated" }>);
+
+    await emitTestSessionEvent(run, {
+      type: "assistantDelta",
+      sessionRef: tab1Ref,
+      timestamp: new Date().toISOString(),
+      runId: "bg-run-1",
+      text: "Streamed while tab 1 was in background!",
+    } satisfies Extract<SessionDriverEvent, { type: "assistantDelta" }>);
+
+    // Tab 1 shows running indicator dot while Tab 2 is active.
+    await expect(sidePane.locator(".side-chat-pane__tab").nth(0).locator(".side-chat-pane__tab-dot")).toBeVisible();
+
+    // Switch to Tab 1 -> background streamed text is already there!
+    await sidePane.locator(".side-chat-pane__tab-select").nth(0).click();
+    await expect(sidePane).toContainText("Streamed while tab 1 was in background!");
+
+    // 4. Queued messages (Steer / Edit / Delete) while Tab 1 is running!
+    await emitTestSessionEvent(run, {
+      type: "sessionUpdated",
+      sessionRef: tab1Ref,
+      timestamp: new Date().toISOString(),
+      runId: "bg-run-1",
+      snapshot: {
+        ref: tab1Ref,
+        workspace: wsRef,
+        title: "Alpha thread",
+        status: "running",
+        updatedAt: new Date().toISOString(),
+        preview: "Background running",
+        runningRunId: "bg-run-1",
+        queuedMessages: [
+          {
+            id: "queued-side-1",
+            text: "Queued follow-up in side pane",
+            mode: "followUp",
+            createdAt: new Date().toISOString(),
+            attachments: [],
+          },
+        ],
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "sessionUpdated" }>);
+
+    const queuedStrip = sidePane.getByTestId("queued-composer-messages");
+    await expect(queuedStrip).toBeVisible();
+    await expect(queuedStrip).toContainText("Queued follow-up in side pane");
+    await expect(queuedStrip.getByRole("button", { name: "Steer" })).toBeVisible();
+    await expect(queuedStrip.getByRole("button", { name: "Edit" })).toBeVisible();
+
+    // Edit returns text to side composer and removes queued chip.
+    await queuedStrip.getByRole("button", { name: "Edit" }).click();
+    await expect(sideComposer).toHaveValue("Queued follow-up in side pane");
+    await expect(queuedStrip).toHaveCount(0);
+
+    // Emit another queued message and test Delete.
+    await emitTestSessionEvent(run, {
+      type: "sessionUpdated",
+      sessionRef: tab1Ref,
+      timestamp: new Date().toISOString(),
+      runId: "bg-run-1",
+      snapshot: {
+        ref: tab1Ref,
+        workspace: wsRef,
+        title: "Alpha thread",
+        status: "running",
+        updatedAt: new Date().toISOString(),
+        preview: "Background running",
+        runningRunId: "bg-run-1",
+        queuedMessages: [
+          {
+            id: "queued-side-2",
+            text: "Second queued follow-up",
+            mode: "followUp",
+            createdAt: new Date().toISOString(),
+            attachments: [],
+          },
+        ],
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "sessionUpdated" }>);
+    await expect(queuedStrip).toBeVisible();
+    await queuedStrip.getByRole("button", { name: /Delete/ }).click();
+    await expect(queuedStrip).toHaveCount(0);
+
+    // Finish Tab 1 run.
+    await emitTestSessionEvent(run, {
+      type: "runCompleted",
+      sessionRef: tab1Ref,
+      timestamp: new Date(Date.now() + 1_000).toISOString(),
+      runId: "bg-run-1",
+      snapshot: {
+        ref: tab1Ref,
+        workspace: wsRef,
+        title: "Alpha thread",
+        status: "idle",
+        updatedAt: new Date(Date.now() + 1_000).toISOString(),
+        preview: "Streamed while tab 1 was in background!",
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "runCompleted" }>);
+
+    // 5. Closing Tab 1 with "×" archives ONLY Tab 1 and keeps Tab 2 open!
+    await sidePane.locator(".side-chat-pane__tab").nth(0).locator(".side-chat-pane__tab-close").click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+    const afterCloseOne = await getDesktopState(window);
+    const archivedTab1 = afterCloseOne.workspaces
+      .flatMap((w) => w.sessions)
+      .find((s) => s.id === tab1.sessionId);
+    expect(archivedTab1?.archivedAt).toBeTruthy();
+
+    // 6. Promote Tab 2 via "Sidebar" -> appears nested under Alpha thread with child-count badge "1"!
+    await sidePane.getByRole("button", { name: "Sidebar", exact: true }).click();
+    const parentRow = window.locator(`.sidebar [data-session-id="${mainSessionId}"]`);
+    await expect(parentRow.locator(".session-row__child-count")).toHaveText("1");
+    await expect(window.locator(`.sidebar [data-session-id="${tab2Ref.sessionId}"]`)).toHaveCount(1);
+
+    // 7. Forking while main thread is running: main thread running still allows "+" side-pane fork!
+    const mainRef = { workspaceId: mainWorkspaceId, sessionId: mainSessionId };
+    await emitTestSessionEvent(run, {
+      type: "sessionUpdated",
+      sessionRef: mainRef,
+      timestamp: new Date().toISOString(),
+      runId: "main-run-1",
+      snapshot: {
+        ref: mainRef,
+        workspace: wsRef,
+        title: "Alpha thread",
+        status: "running",
+        updatedAt: new Date().toISOString(),
+        preview: "Main running",
+        runningRunId: "main-run-1",
+      },
+    } satisfies Extract<SessionDriverEvent, { type: "sessionUpdated" }>);
+
+    await window.getByTestId("toggle-side-chats").click();
+    await expect(sidePane).toBeVisible();
+    await sidePane.getByRole("button", { name: "Fork current thread here" }).click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+
+    // 8. Verify ui-state.json stays valid v19 with ZERO fork-layout keys leaked into it!
+    const uiStateRaw = JSON.parse(
+      await readFile(join(userDataDir, "ui-state.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(uiStateRaw.version).toBe(19);
+    expect("forkLayout" in uiStateRaw).toBe(false);
+    expect("sidePaneBySession" in uiStateRaw).toBe(false);
+    expect("categories" in uiStateRaw).toBe(false);
+  } finally {
+    await run.close();
+  }
+});

@@ -6,7 +6,11 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react";
-import type { DesktopAppState, WorkspaceSessionTarget } from "../../../../contracts/desktop-state";
+import type {
+  DesktopAppState,
+  ForkLayoutState,
+  WorkspaceSessionTarget,
+} from "../../../../contracts/desktop-state";
 import type { PiDesktopApi } from "../../../../contracts/ipc";
 import {
   nonCompletedBindingForSession,
@@ -29,6 +33,7 @@ interface UseThreadActionsParams {
   ) => Promise<DesktopAppState>;
   readonly scheduledTasks: readonly ScheduledTaskRecord[];
   readonly sidebarCollapsed: boolean;
+  readonly forkLayout?: ForkLayoutState;
   readonly openScheduledEditor: (editor: ScheduledEditorState) => void;
   /** Sends the open thread's debounced draft now, before an action can deselect that thread. */
   readonly flushComposerDraft: () => void;
@@ -66,6 +71,7 @@ export function useThreadActions({
   updateSnapshot,
   scheduledTasks,
   sidebarCollapsed,
+  forkLayout,
   openScheduledEditor,
   flushComposerDraft,
 }: UseThreadActionsParams): ThreadMenuState {
@@ -155,6 +161,13 @@ export function useThreadActions({
         console.error("[renderer] navigator.clipboard.writeText failed", error);
       });
     },
+    openInSidePane: (subject) =>
+      mutate((desktopApi) => desktopApi.openThreadInSidePane(targetFor(subject))),
+    categories: forkLayout?.categories ?? [],
+    currentCategoryId: (subject) =>
+      forkLayout?.categoryIdBySession[`${subject.workspaceId}:${subject.session.id}`],
+    assignCategory: (subject, categoryId) =>
+      mutate((desktopApi) => desktopApi.assignThreadCategory(targetFor(subject), categoryId)),
   };
 
   return {

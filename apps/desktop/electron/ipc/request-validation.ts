@@ -297,6 +297,9 @@ export function expectForkThreadInput(value: unknown): ForkThreadInput {
       "input.userMessageIndex",
     ),
     position,
+    ...(typeof record.openInSidePane === "boolean"
+      ? { openInSidePane: record.openInSidePane }
+      : {}),
   };
 }
 

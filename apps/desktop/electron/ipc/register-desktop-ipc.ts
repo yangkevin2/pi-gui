@@ -124,6 +124,16 @@ type ConversationOwner = Pick<
   | "respondToHostUiRequest"
   | "setSessionModel"
   | "setSessionThinkingLevel"
+  | "getSessionTranscript"
+  | "createThreadCategory"
+  | "renameThreadCategory"
+  | "deleteThreadCategory"
+  | "setThreadCategoryCollapsed"
+  | "assignThreadCategory"
+  | "openThreadInSidePane"
+  | "activateSidePaneTab"
+  | "closeSidePaneTab"
+  | "setSidePaneOpen"
   | "withError"
 >;
 
@@ -330,6 +340,135 @@ export function registerDesktopIpc({
   ipcMain.on(desktopIpc.selectedTranscriptResend, (event) => {
     windows.resendSelectedTranscript(event.sender);
   });
+  ipcMain.handle(desktopIpc.sessionTranscriptRequest, (event, rawTarget: unknown) => {
+    windows.windowForSender(event.sender);
+    return owners.conversation.getSessionTranscript(expectSessionTarget(rawTarget));
+  });
+  ipcMain.handle(
+    desktopIpc.submitSessionMessage,
+    (event, rawTarget: unknown, rawText: unknown, rawOptions: unknown) => {
+      const target = expectSessionTarget(rawTarget);
+      const text = expectString(rawText, "text");
+      const options = expectOptionalDeliverOptions(rawOptions);
+      const dispatch = owners.conversation.composerSubmitNeedsSenderView(target, text)
+        ? run
+        : immediate;
+      return dispatch(event, () => owners.conversation.submitComposer(target, text, options));
+    },
+  );
+  ipcMain.handle(desktopIpc.cancelSessionRun, (event, rawTarget: unknown) =>
+    run(event, () => owners.conversation.cancelCurrentRun(expectSessionTarget(rawTarget))),
+  );
+  ipcMain.handle(
+    desktopIpc.steerSessionQueuedMessage,
+    (event, rawTarget: unknown, rawMessageId: unknown) =>
+      immediate(event, () =>
+        owners.conversation.steerQueuedComposerMessage(
+          expectSessionTarget(rawTarget),
+          expectNonEmptyString(rawMessageId, "messageId"),
+        ),
+      ),
+  );
+  ipcMain.handle(
+    desktopIpc.removeSessionQueuedMessage,
+    (event, rawTarget: unknown, rawMessageId: unknown) =>
+      immediate(event, () =>
+        owners.conversation.removeQueuedComposerMessage(
+          expectSessionTarget(rawTarget),
+          expectNonEmptyString(rawMessageId, "messageId"),
+        ),
+      ),
+  );
+  ipcMain.handle(desktopIpc.pickSessionAttachments, (event, rawTarget: unknown) =>
+    runCatchingLimits(event, async () => {
+      const window = senderWindow(windows, event);
+      const target = expectSessionTarget(rawTarget);
+      const key = `${target.workspaceId}:${target.sessionId}`;
+      const existing =
+        (await windows.stateForWindow(window)).composerAttachmentsBySession[key] ?? [];
+      const attachments = await capabilities.pickComposerAttachments(window, existing);
+      if (!attachments?.length) {
+        return windows.stateForWindow(window);
+      }
+      assertComposerAttachmentPixels(attachments);
+      return windows.runStateAction(window, () =>
+        owners.conversation.addComposerAttachments(target, attachments),
+      );
+    }),
+  );
+  ipcMain.handle(
+    desktopIpc.addSessionAttachments,
+    (event, rawTarget: unknown, rawAttachments: unknown) =>
+      runCatchingLimits(event, () => {
+        const target = expectSessionTarget(rawTarget);
+        const attachments = expectComposerAttachments(rawAttachments);
+        assertComposerAttachmentPixels(attachments);
+        return windows.runStateAction(senderWindow(windows, event), () =>
+          owners.conversation.addComposerAttachments(target, attachments),
+        );
+      }),
+  );
+  ipcMain.handle(
+    desktopIpc.removeSessionAttachment,
+    (event, rawTarget: unknown, rawAttachmentId: unknown) =>
+      immediate(event, () =>
+        owners.conversation.removeComposerAttachment(
+          expectSessionTarget(rawTarget),
+          expectNonEmptyString(rawAttachmentId, "attachmentId"),
+        ),
+      ),
+  );
+  ipcMain.handle(desktopIpc.createThreadCategory, (event, rawName: unknown) =>
+    run(event, () =>
+      owners.conversation.createThreadCategory(expectNonEmptyString(rawName, "name")),
+    ),
+  );
+  ipcMain.handle(
+    desktopIpc.renameThreadCategory,
+    (event, rawCategoryId: unknown, rawName: unknown) =>
+      run(event, () =>
+        owners.conversation.renameThreadCategory(
+          expectNonEmptyString(rawCategoryId, "categoryId"),
+          expectNonEmptyString(rawName, "name"),
+        ),
+      ),
+  );
+  ipcMain.handle(desktopIpc.deleteThreadCategory, (event, rawCategoryId: unknown) =>
+    run(event, () =>
+      owners.conversation.deleteThreadCategory(expectNonEmptyString(rawCategoryId, "categoryId")),
+    ),
+  );
+  ipcMain.handle(
+    desktopIpc.setThreadCategoryCollapsed,
+    (event, rawCategoryId: unknown, rawCollapsed: unknown) =>
+      run(event, () =>
+        owners.conversation.setThreadCategoryCollapsed(
+          expectNonEmptyString(rawCategoryId, "categoryId"),
+          expectBoolean(rawCollapsed, "collapsed"),
+        ),
+      ),
+  );
+  ipcMain.handle(
+    desktopIpc.assignThreadCategory,
+    (event, rawTarget: unknown, rawCategoryId: unknown) => {
+      const target = expectSessionTarget(rawTarget);
+      const categoryId =
+        rawCategoryId === null ? null : expectNonEmptyString(rawCategoryId, "categoryId");
+      return run(event, () => owners.conversation.assignThreadCategory(target, categoryId));
+    },
+  );
+  ipcMain.handle(desktopIpc.openThreadInSidePane, (event, rawTarget: unknown) =>
+    run(event, () => owners.conversation.openThreadInSidePane(expectSessionTarget(rawTarget))),
+  );
+  ipcMain.handle(desktopIpc.activateSidePaneTab, (event, rawTarget: unknown) =>
+    run(event, () => owners.conversation.activateSidePaneTab(expectSessionTarget(rawTarget))),
+  );
+  ipcMain.handle(desktopIpc.closeSidePaneTab, (event, rawTarget: unknown) =>
+    run(event, () => owners.conversation.closeSidePaneTab(expectSessionTarget(rawTarget))),
+  );
+  ipcMain.handle(desktopIpc.setSidePaneOpen, (event, rawOpen: unknown) =>
+    run(event, () => owners.conversation.setSidePaneOpen(expectBoolean(rawOpen, "open"))),
+  );
 
   ipcMain.handle(desktopIpc.addWorkspacePath, (event, rawPath: unknown) =>
     run(event, () => owners.workspace.addWorkspace(expectNonEmptyString(rawPath, "workspacePath"))),

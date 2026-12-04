@@ -119,6 +119,10 @@ interface ConversationOwnerHost {
   schedulePersistUiState(): void;
   recordUserMessageRecency(sessionRef: SessionRef): boolean;
   getQueuedComposerMessages(sessionRef: SessionRef): readonly QueuedComposerMessage[];
+  setQueuedComposerMessages?(
+    sessionRef: SessionRef,
+    messages: readonly QueuedComposerMessage[],
+  ): void;
   setQueuedComposerEditState(
     sessionRef: SessionRef,
     editState: QueuedComposerEditState | undefined,
@@ -397,6 +401,7 @@ async function removeQueuedComposerMessage(
   }
 
   await store.driver.replaceQueuedMessages(sessionRef, toSessionQueuedMessages(next));
+  store.setQueuedComposerMessages?.(sessionRef, next);
   return store.refreshState({
     clearLastError: true,
     markSelectedSessionViewed: false,

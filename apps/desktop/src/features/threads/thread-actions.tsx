@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import type { SessionRecord } from "../../../contracts/desktop-state";
+import type { SessionRecord, ThreadCategory } from "../../../contracts/desktop-state";
 import { formatShortcut } from "../../../contracts/ipc";
 import {
   ArchiveIcon,
   CheckIcon,
   ClockIcon,
   CopyIcon,
+  FolderIcon,
+  ForkIcon,
   PencilIcon,
   PinIcon,
   RestoreIcon,
@@ -17,6 +19,8 @@ import {
  * cannot drift apart.
  */
 export type ThreadActionId =
+  | "open-in-side-pane"
+  | "assign-category"
   | "rename-thread"
   | "pin-thread"
   | "archive-thread"
@@ -49,6 +53,10 @@ export interface ThreadActionHandlers {
   readonly markRead: (subject: ThreadActionSubject) => void;
   readonly openScheduledTask: (subject: ThreadActionSubject) => void;
   readonly copySessionId: (subject: ThreadActionSubject) => void;
+  readonly openInSidePane?: (subject: ThreadActionSubject) => void;
+  readonly categories?: readonly ThreadCategory[];
+  readonly currentCategoryId?: (subject: ThreadActionSubject) => string | undefined;
+  readonly assignCategory?: (subject: ThreadActionSubject, categoryId: string | null) => void;
 }
 
 export function renameThreadShortcut(platform: NodeJS.Platform): string {
@@ -66,15 +74,34 @@ export function buildThreadActions(
   const { session } = subject;
   const archived = Boolean(session.archivedAt);
   const pinned = Boolean(session.pinnedAt);
-  const actions: ThreadAction[] = [
-    {
-      id: "rename-thread",
-      title: "Rename thread",
-      icon: <PencilIcon />,
-      hint: renameThreadShortcut(handlers.platform),
-      run: () => handlers.startRename(subject),
-    },
-  ];
+  const actions: ThreadAction[] = [];
+  if (!archived && handlers.openInSidePane) {
+    actions.push({
+      id: "open-in-side-pane",
+      title: "Open in side pane",
+      icon: <ForkIcon />,
+      run: () => handlers.openInSidePane?.(subject),
+    });
+  }
+  actions.push({
+    id: "rename-thread",
+    title: "Rename thread",
+    icon: <PencilIcon />,
+    hint: renameThreadShortcut(handlers.platform),
+    run: () => handlers.startRename(subject),
+  });
+  if (!archived && handlers.assignCategory && (handlers.categories?.length ?? 0) > 0) {
+    const activeCatId = handlers.currentCategoryId?.(subject);
+    for (const cat of handlers.categories ?? []) {
+      const isAssigned = activeCatId === cat.id;
+      actions.push({
+        id: "assign-category",
+        title: isAssigned ? `Remove from "${cat.name}"` : `Move to "${cat.name}"`,
+        icon: isAssigned ? <CheckIcon /> : <FolderIcon />,
+        run: () => handlers.assignCategory?.(subject, isAssigned ? null : cat.id),
+      });
+    }
+  }
   if (archived) {
     actions.push({
       id: "restore-thread",
@@ -134,7 +161,7 @@ export function ThreadActionsMenu({ actions, className }: ThreadActionsMenuProps
     <div className={`workspace-menu ${className}`} role="menu">
       {actions.map((action) => (
         <button
-          key={action.id}
+          key={`${action.id}:${action.title}`}
           className="workspace-menu__item"
           data-thread-action={action.id}
           type="button"

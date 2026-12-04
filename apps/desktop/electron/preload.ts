@@ -194,6 +194,92 @@ contextBridge.exposeInMainWorld("piApp", {
     };
   },
   resendSelectedTranscript: () => ipcRenderer.send(desktopIpc.selectedTranscriptResend),
+  getSessionTranscript: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(
+      desktopIpc.sessionTranscriptRequest,
+      target,
+    ) as Promise<SelectedTranscriptRecord | null>,
+  onSessionTranscriptChanged: (listener: (record: SelectedTranscriptRecord) => void) => {
+    const handle = (_event: Electron.IpcRendererEvent, payload: SelectedTranscriptRecord) => {
+      listener(payload);
+    };
+    ipcRenderer.on(desktopIpc.sessionTranscriptChanged, handle);
+    return () => {
+      ipcRenderer.removeListener(desktopIpc.sessionTranscriptChanged, handle);
+    };
+  },
+  submitSessionMessage: (
+    target: WorkspaceSessionTarget,
+    text: string,
+    options?: { readonly deliverAs?: "steer" | "followUp" },
+  ) =>
+    ipcRenderer.invoke(
+      desktopIpc.submitSessionMessage,
+      target,
+      text,
+      options,
+    ) as Promise<DesktopAppState>,
+  cancelSessionRun: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.cancelSessionRun, target) as Promise<DesktopAppState>,
+  steerSessionQueuedMessage: (target: WorkspaceSessionTarget, messageId: string) =>
+    ipcRenderer.invoke(
+      desktopIpc.steerSessionQueuedMessage,
+      target,
+      messageId,
+    ) as Promise<DesktopAppState>,
+  removeSessionQueuedMessage: (target: WorkspaceSessionTarget, messageId: string) =>
+    ipcRenderer.invoke(
+      desktopIpc.removeSessionQueuedMessage,
+      target,
+      messageId,
+    ) as Promise<DesktopAppState>,
+  pickSessionAttachments: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.pickSessionAttachments, target) as Promise<DesktopAppState>,
+  addSessionAttachments: (
+    target: WorkspaceSessionTarget,
+    attachments: readonly ComposerAttachment[],
+  ) =>
+    ipcRenderer.invoke(
+      desktopIpc.addSessionAttachments,
+      target,
+      attachments,
+    ) as Promise<DesktopAppState>,
+  removeSessionAttachment: (target: WorkspaceSessionTarget, attachmentId: string) =>
+    ipcRenderer.invoke(
+      desktopIpc.removeSessionAttachment,
+      target,
+      attachmentId,
+    ) as Promise<DesktopAppState>,
+  createThreadCategory: (name: string) =>
+    ipcRenderer.invoke(desktopIpc.createThreadCategory, name) as Promise<DesktopAppState>,
+  renameThreadCategory: (categoryId: string, name: string) =>
+    ipcRenderer.invoke(
+      desktopIpc.renameThreadCategory,
+      categoryId,
+      name,
+    ) as Promise<DesktopAppState>,
+  deleteThreadCategory: (categoryId: string) =>
+    ipcRenderer.invoke(desktopIpc.deleteThreadCategory, categoryId) as Promise<DesktopAppState>,
+  setThreadCategoryCollapsed: (categoryId: string, collapsed: boolean) =>
+    ipcRenderer.invoke(
+      desktopIpc.setThreadCategoryCollapsed,
+      categoryId,
+      collapsed,
+    ) as Promise<DesktopAppState>,
+  assignThreadCategory: (target: WorkspaceSessionTarget, categoryId: string | null) =>
+    ipcRenderer.invoke(
+      desktopIpc.assignThreadCategory,
+      target,
+      categoryId,
+    ) as Promise<DesktopAppState>,
+  openThreadInSidePane: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.openThreadInSidePane, target) as Promise<DesktopAppState>,
+  activateSidePaneTab: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.activateSidePaneTab, target) as Promise<DesktopAppState>,
+  closeSidePaneTab: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.closeSidePaneTab, target) as Promise<DesktopAppState>,
+  setSidePaneOpen: (open: boolean) =>
+    ipcRenderer.invoke(desktopIpc.setSidePaneOpen, open) as Promise<DesktopAppState>,
   onExtensionUiChanged: (listener: (update: SessionExtensionUiUpdate) => void) => {
     const handle = (_event: Electron.IpcRendererEvent, update: SessionExtensionUiUpdate) => {
       listener(update);

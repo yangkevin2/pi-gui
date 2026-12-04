@@ -2,9 +2,11 @@ import type {
   ChildThreadLink,
   DesktopAppState,
   SessionRecord,
+  ThreadCategory,
   ThreadGrouping,
   WorkspaceRecord,
 } from "../../../contracts/desktop-state";
+import { allSidePaneTabKeys, sidePaneTabKey } from "../../../contracts/fork-layout";
 import {
   compareByRecency,
   RECENCY_BUCKET_LABELS,
@@ -38,6 +40,11 @@ export interface WorkspaceThreadGroup {
   readonly threads: readonly ThreadListEntry[];
 }
 
+export interface CategoryThreadGroup {
+  readonly category: ThreadCategory;
+  readonly threads: readonly ThreadListEntry[];
+}
+
 export const THREAD_HISTORY_PREVIEW_LIMIT = 5;
 
 export function threadHistoryPreview<T>(
@@ -60,6 +67,7 @@ export interface RecencyThreadSection {
 export interface ThreadSidebarModel {
   readonly folders: readonly WorkspaceRecord[];
   readonly workspaceGroups: readonly WorkspaceThreadGroup[];
+  readonly categoryGroups: readonly CategoryThreadGroup[];
   readonly pinnedThreads: readonly ThreadListEntry[];
   readonly recencySections: readonly RecencyThreadSection[];
   readonly archivedThreads: readonly ThreadListEntry[];
@@ -70,13 +78,46 @@ export function buildThreadSidebarModel(
   state: DesktopAppState,
   nowMs: number = Date.now(),
 ): ThreadSidebarModel {
-  const entries = nestThreads(collectThreadEntries(state), state.childThreadLinks);
+  const mainSelectedKey =
+    state.selectedWorkspaceId && state.selectedSessionId
+      ? sidePaneTabKey(state.selectedWorkspaceId, state.selectedSessionId)
+      : "";
+  const hiddenSidePaneKeys = allSidePaneTabKeys(state.forkLayout);
+  if (mainSelectedKey) hiddenSidePaneKeys.delete(mainSelectedKey);
+  const rawEntries = collectThreadEntries(state).filter(
+    (entry) =>
+      entry.session.pinnedAt ||
+      entry.session.archivedAt ||
+      !hiddenSidePaneKeys.has(sessionThreadKey(entry)),
+  );
+  const entries = nestThreads(rawEntries, state.childThreadLinks);
+  const categoryIdBySession = state.forkLayout?.categoryIdBySession ?? {};
+  const categories = state.forkLayout?.categories ?? [];
+  const validCategoryIds = new Set(categories.map((cat) => cat.id));
+
   const pinnedThreads = entries
     .filter((entry) => !entry.session.archivedAt && Boolean(entry.session.pinnedAt))
     .sort((left, right) => comparePinnedThreads(left, right, state.pinnedSessionOrder));
-  const historyThreads = entries
-    .filter((entry) => !entry.session.archivedAt && !entry.session.pinnedAt && !entry.parentKey)
-    .sort((left, right) => compareByRecency(left.session, right.session));
+  const categorizedThreadsByCat = new Map<string, ThreadListEntry[]>();
+  const historyThreads: ThreadListEntry[] = [];
+  for (const entry of entries) {
+    if (entry.session.archivedAt || entry.session.pinnedAt || entry.parentKey) continue;
+    const catId = categoryIdBySession[sessionThreadKey(entry)];
+    if (catId && validCategoryIds.has(catId)) {
+      const bucket = categorizedThreadsByCat.get(catId);
+      if (bucket) bucket.push(entry);
+      else categorizedThreadsByCat.set(catId, [entry]);
+    } else {
+      historyThreads.push(entry);
+    }
+  }
+  historyThreads.sort((left, right) => compareByRecency(left.session, right.session));
+  const categoryGroups: CategoryThreadGroup[] = categories.map((category) => ({
+    category,
+    threads: (categorizedThreadsByCat.get(category.id) ?? []).sort((left, right) =>
+      compareByRecency(left.session, right.session),
+    ),
+  }));
   const archivedThreads = entries
     .filter((entry) => Boolean(entry.session.archivedAt))
     .sort((left, right) => compareByRecency(left.session, right.session));
@@ -104,6 +145,7 @@ export function buildThreadSidebarModel(
       workspace,
       threads: historyThreads.filter((entry) => entry.folderId === workspace.id),
     })),
+    categoryGroups,
     pinnedThreads,
     recencySections: RECENCY_BUCKET_ORDER.flatMap((bucket) => {
       const threads = historyByBucket.get(bucket);

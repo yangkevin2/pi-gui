@@ -92,6 +92,15 @@ import {
   type PersistedUiState,
   writePersistedUiState,
 } from "../persistence/app-store-persistence";
+import { readForkLayoutState, writeForkLayoutState } from "../persistence/fork-layout-store";
+import {
+  allSidePaneTabKeys,
+  EMPTY_SIDE_PANE_STATE,
+  sidePaneTabKey,
+  type ForkLayoutState,
+  type SidePaneState,
+} from "../../contracts/fork-layout";
+import type { ChildThreadLink } from "../../contracts/desktop-state";
 import { AttachmentStore } from "../persistence/attachment-store";
 import {
   type PendingRuntimeCommandExecution,
@@ -206,6 +215,9 @@ export class DesktopAppStore {
   /** Serialize full-state refreshes so stale async builders cannot publish over newer state. */
   private refreshStateQueue: Promise<void> = Promise.resolve();
   private readonly selectedTranscriptListeners = new Set<SelectedTranscriptListener>();
+  private readonly sessionTranscriptListeners = new Set<
+    (record: SelectedTranscriptRecord) => void
+  >();
   private readonly extensionUiListeners = new Set<(update: SessionExtensionUiUpdate) => void>();
   private readonly sessionEventListeners = new Set<SessionEventListener>();
   private readonly sessionEventQueues = new Map<string, Promise<void>>();
@@ -229,6 +241,12 @@ export class DesktopAppStore {
     this.emit();
     if (sessionRefs.some((sessionRef) => this.isSelectedSession(sessionRef))) {
       this.publishSelectedTranscript();
+    }
+    const sidePaneKeys = allSidePaneTabKeys(this.state.forkLayout);
+    for (const sessionRef of sessionRefs) {
+      if (sidePaneKeys.has(sidePaneTabKey(sessionRef.workspaceId, sessionRef.sessionId))) {
+        this.publishSessionTranscript(sessionRef);
+      }
     }
   });
   /** Per-workspace serial queue so focus reconciles never overlap or race. */
@@ -258,6 +276,7 @@ export class DesktopAppStore {
   private readonly worktreeRoot: string;
   private readonly isAppWorktreePath: (path: string) => Promise<boolean>;
   private readonly uiStateFilePath: string;
+  private readonly forkLayoutFilePath: string;
   private readonly scheduledTasksFilePath: string;
   private scheduledTasksWritable = false;
   private readonly attachmentStore: AttachmentStore;
@@ -320,6 +339,7 @@ export class DesktopAppStore {
       isAppWorktreePath: this.isAppWorktreePath,
     });
     this.uiStateFilePath = join(options.userDataDir, "ui-state.json");
+    this.forkLayoutFilePath = join(options.userDataDir, "fork-layout-state.json");
     this.scheduledTasksFilePath = join(options.userDataDir, "scheduled-tasks.json");
     this.attachmentStore = new AttachmentStore(options.userDataDir);
     this.initialWorkspacePaths = options.initialWorkspacePaths;
@@ -416,6 +436,14 @@ export class DesktopAppStore {
       schedulePersistUiState: () => this.schedulePersistUiState(),
       recordUserMessageRecency: (sessionRef) => this.recordUserMessageRecency(sessionRef),
       getQueuedComposerMessages: (sessionRef) => this.getQueuedComposerMessages(sessionRef),
+      setQueuedComposerMessages: (sessionRef, messages) => {
+        const key = sessionKey(sessionRef);
+        if (messages.length > 0) {
+          this.sessionState.queuedComposerMessagesBySession.set(key, [...messages]);
+        } else {
+          this.sessionState.queuedComposerMessagesBySession.delete(key);
+        }
+      },
       setQueuedComposerEditState: (sessionRef, editState) =>
         this.setQueuedComposerEditState(sessionRef, editState),
       getQueuedComposerEditState: (sessionRef) => this.getQueuedComposerEditState(sessionRef),
@@ -483,6 +511,9 @@ export class DesktopAppStore {
       recordExtensionFlags: (sessionRef, applied, workspaceDefaults) =>
         this.recordExtensionFlags(sessionRef, applied, workspaceDefaults),
       reloadTranscriptFromDriver: (sessionRef) => this.reloadTranscriptFromDriver(sessionRef),
+      recordForkLink: (link) => this.recordForkLink(link),
+      openForkedSessionInSidePane: (parentRef, childRef) =>
+        this.openForkedSessionInSidePane(parentRef, childRef),
       setPendingAutoTitle: (sessionRef, pending) => this.setPendingAutoTitle(sessionRef, pending),
       getPendingAutoTitle: (sessionRef) => this.getPendingAutoTitle(sessionRef),
       sendMessageToSession: (sessionRef, text, attachments, sendOptions) =>
@@ -639,11 +670,278 @@ export class DesktopAppStore {
   /** The only way to set children: it keeps the window's slim links in step with them. */
   private orchestrationChildrenState(
     children: readonly OrchestrationChildThread[],
+    forkLinks: readonly ChildThreadLink[] = this.state.forkLayout.forkLinks,
   ): Pick<DesktopAppState, "orchestrationChildren" | "childThreadLinks"> {
+    const orchestrationLinks = childThreadLinksOf(children, this.state.childThreadLinks);
+    if (forkLinks.length === 0) {
+      return {
+        orchestrationChildren: children,
+        childThreadLinks: orchestrationLinks,
+      };
+    }
+    const merged: ChildThreadLink[] = [...orchestrationLinks];
+    const seen = new Set(
+      orchestrationLinks.map((link) => `${link.childWorkspaceId}:${link.childSessionId}`),
+    );
+    for (const link of forkLinks) {
+      const key = `${link.childWorkspaceId}:${link.childSessionId}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(link);
+      }
+    }
     return {
       orchestrationChildren: children,
-      childThreadLinks: childThreadLinksOf(children, this.state.childThreadLinks),
+      childThreadLinks: merged,
     };
+  }
+
+  private async updateForkLayout(
+    updater: (current: ForkLayoutState) => ForkLayoutState,
+  ): Promise<DesktopAppState> {
+    const nextLayout = updater(this.state.forkLayout);
+    this.state = {
+      ...this.state,
+      forkLayout: nextLayout,
+      ...this.orchestrationChildrenState(this.state.orchestrationChildren, nextLayout.forkLinks),
+    };
+    await writeForkLayoutState(this.forkLayoutFilePath, nextLayout);
+    return this.emit();
+  }
+
+  async recordForkLink(link: ChildThreadLink): Promise<void> {
+    const key = `${link.childWorkspaceId}:${link.childSessionId}`;
+    await this.updateForkLayout((current) => {
+      const filtered = current.forkLinks.filter(
+        (existing) => `${existing.childWorkspaceId}:${existing.childSessionId}` !== key,
+      );
+      return {
+        ...current,
+        forkLinks: [...filtered, link],
+      };
+    });
+  }
+
+  private updateSidePaneForOwner(
+    ownerKey: string,
+    updater: (pane: SidePaneState) => SidePaneState,
+  ): Promise<DesktopAppState> {
+    return this.updateForkLayout((current) => {
+      const existing = current.sidePaneBySession[ownerKey] ?? EMPTY_SIDE_PANE_STATE;
+      const nextPane = updater(existing);
+      const nextBySession = { ...current.sidePaneBySession };
+      if (!nextPane.open && nextPane.tabs.length === 0) {
+        delete nextBySession[ownerKey];
+      } else {
+        nextBySession[ownerKey] = nextPane;
+      }
+      return {
+        ...current,
+        sidePaneBySession: nextBySession,
+      };
+    });
+  }
+
+  private currentSidePaneOwnerKey(): string | undefined {
+    const selected = this.selectedSessionRef();
+    return selected ? sidePaneTabKey(selected.workspaceId, selected.sessionId) : undefined;
+  }
+
+  async openForkedSessionInSidePane(parentRef: SessionRef, childRef: SessionRef): Promise<void> {
+    await this.ensureSessionSubscribed(childRef);
+    const ownerKey = sidePaneTabKey(parentRef.workspaceId, parentRef.sessionId);
+    const key = sidePaneTabKey(childRef.workspaceId, childRef.sessionId);
+    await this.updateSidePaneForOwner(ownerKey, (pane) => {
+      const exists = pane.tabs.some(
+        (tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) === key,
+      );
+      return {
+        open: true,
+        tabs: exists
+          ? pane.tabs
+          : [...pane.tabs, { workspaceId: childRef.workspaceId, sessionId: childRef.sessionId }],
+        activeTabKey: key,
+      };
+    });
+    this.publishSessionTranscript(childRef);
+  }
+
+  async createThreadCategory(name: string): Promise<DesktopAppState> {
+    await this.initialize();
+    const trimmed = name.trim();
+    if (!trimmed) return this.emit();
+    return this.updateForkLayout((current) => ({
+      ...current,
+      categories: [...current.categories, { id: randomUUID(), name: trimmed }],
+    }));
+  }
+
+  async renameThreadCategory(categoryId: string, name: string): Promise<DesktopAppState> {
+    await this.initialize();
+    const trimmed = name.trim();
+    if (!trimmed) return this.emit();
+    return this.updateForkLayout((current) => ({
+      ...current,
+      categories: current.categories.map((cat) =>
+        cat.id === categoryId ? { ...cat, name: trimmed } : cat,
+      ),
+    }));
+  }
+
+  async deleteThreadCategory(categoryId: string): Promise<DesktopAppState> {
+    await this.initialize();
+    return this.updateForkLayout((current) => {
+      const nextMap: Record<string, string> = {};
+      for (const [key, id] of Object.entries(current.categoryIdBySession)) {
+        if (id !== categoryId) nextMap[key] = id;
+      }
+      return {
+        ...current,
+        categories: current.categories.filter((cat) => cat.id !== categoryId),
+        categoryIdBySession: nextMap,
+      };
+    });
+  }
+
+  async setThreadCategoryCollapsed(
+    categoryId: string,
+    collapsed: boolean,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    return this.updateForkLayout((current) => ({
+      ...current,
+      categories: current.categories.map((cat) =>
+        cat.id === categoryId ? { ...cat, collapsed } : cat,
+      ),
+    }));
+  }
+
+  async assignThreadCategory(
+    target: WorkspaceSessionTarget,
+    categoryId: string | null,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    const key = sessionKey(toSessionRef(target));
+    return this.updateForkLayout((current) => {
+      const nextMap = { ...current.categoryIdBySession };
+      if (categoryId === null) {
+        delete nextMap[key];
+      } else if (current.categories.some((cat) => cat.id === categoryId)) {
+        nextMap[key] = categoryId;
+      }
+      return {
+        ...current,
+        categoryIdBySession: nextMap,
+      };
+    });
+  }
+
+  async openThreadInSidePane(target: WorkspaceSessionTarget): Promise<DesktopAppState> {
+    await this.initialize();
+    const ref = toSessionRef(target);
+    const ownerKey =
+      this.currentSidePaneOwnerKey() ?? sidePaneTabKey(ref.workspaceId, ref.sessionId);
+    await this.ensureSessionSubscribed(ref);
+    await this.ensureTranscriptLoaded(ref);
+    const key = sidePaneTabKey(ref.workspaceId, ref.sessionId);
+    const state = await this.updateSidePaneForOwner(ownerKey, (pane) => {
+      const exists = pane.tabs.some(
+        (tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) === key,
+      );
+      return {
+        open: true,
+        tabs: exists
+          ? pane.tabs
+          : [...pane.tabs, { workspaceId: ref.workspaceId, sessionId: ref.sessionId }],
+        activeTabKey: key,
+      };
+    });
+    this.publishSessionTranscript(ref);
+    return state;
+  }
+
+  async activateSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState> {
+    await this.initialize();
+    const ref = toSessionRef(target);
+    const ownerKey = this.currentSidePaneOwnerKey();
+    if (!ownerKey) return this.emit();
+    await this.ensureSessionSubscribed(ref);
+    await this.ensureTranscriptLoaded(ref);
+    await this.markSessionRead(target);
+    const key = sidePaneTabKey(ref.workspaceId, ref.sessionId);
+    const state = await this.updateSidePaneForOwner(ownerKey, (pane) => ({
+      ...pane,
+      open: true,
+      activeTabKey: key,
+    }));
+    this.publishSessionTranscript(ref);
+    return state;
+  }
+
+  async closeSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState> {
+    await this.initialize();
+    const ownerKey = this.currentSidePaneOwnerKey();
+    if (!ownerKey) return this.emit();
+    const key = sidePaneTabKey(target.workspaceId, target.sessionId);
+    return this.updateSidePaneForOwner(ownerKey, (pane) => {
+      const nextTabs = pane.tabs.filter(
+        (tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) !== key,
+      );
+      const nextActive =
+        pane.activeTabKey === key
+          ? nextTabs[nextTabs.length - 1]
+            ? sidePaneTabKey(
+                nextTabs[nextTabs.length - 1]!.workspaceId,
+                nextTabs[nextTabs.length - 1]!.sessionId,
+              )
+            : undefined
+          : pane.activeTabKey;
+      return {
+        open: nextTabs.length > 0 ? pane.open : false,
+        tabs: nextTabs,
+        ...(nextActive ? { activeTabKey: nextActive } : {}),
+      };
+    });
+  }
+
+  async setSidePaneOpen(open: boolean): Promise<DesktopAppState> {
+    await this.initialize();
+    const ownerKey = this.currentSidePaneOwnerKey();
+    if (!ownerKey) return this.emit();
+    return this.updateSidePaneForOwner(ownerKey, (pane) => ({
+      ...pane,
+      open,
+    }));
+  }
+
+  async getSessionTranscript(
+    target: WorkspaceSessionTarget,
+  ): Promise<SelectedTranscriptRecord | null> {
+    await this.initialize();
+    const sessionRef = toSessionRef(target);
+    if (!this.sessionFromState(sessionRef)) {
+      return null;
+    }
+    await this.ensureSessionSubscribed(sessionRef);
+    await this.ensureTranscriptLoaded(sessionRef);
+    return this.buildSelectedTranscriptRecord(sessionRef);
+  }
+
+  subscribeToSessionTranscript(
+    listener: (record: SelectedTranscriptRecord) => void,
+  ): () => void {
+    this.sessionTranscriptListeners.add(listener);
+    return () => {
+      this.sessionTranscriptListeners.delete(listener);
+    };
+  }
+
+  private publishSessionTranscript(sessionRef: SessionRef): void {
+    if (this.sessionTranscriptListeners.size === 0) return;
+    const payload = this.buildSelectedTranscriptRecord(sessionRef);
+    for (const listener of this.sessionTranscriptListeners) {
+      listener(payload);
+    }
   }
 
   snapshot(): DesktopAppState {
@@ -2095,6 +2393,12 @@ export class DesktopAppStore {
     }
     try {
       this.restorePersistedUiState(persisted);
+      const forkLayout = await readForkLayoutState(this.forkLayoutFilePath);
+      this.state = {
+        ...this.state,
+        forkLayout,
+        ...this.orchestrationChildrenState(this.state.orchestrationChildren, forkLayout.forkLinks),
+      };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[app-store] persisted UI state restoration failed; startup stopped", error);
@@ -4259,7 +4563,25 @@ export class DesktopAppStore {
     // happens to climb back past the renderer's high-water mark. Stamp the
     // revision at the publish point instead of trusting the mutation sites.
     this.publishRevision = Math.max(this.publishRevision, this.state.revision) + 1;
-    this.state = { ...this.state, revision: this.publishRevision };
+    const composerAttachmentsBySession: Record<string, readonly ComposerAttachment[]> = {};
+    for (const [key, attachments] of this.sessionState.composerAttachmentsBySession.entries()) {
+      if (attachments.length > 0) {
+        composerAttachmentsBySession[key] = attachments;
+      }
+    }
+    const queuedComposerMessagesBySession: Record<string, readonly QueuedComposerMessage[]> = {};
+    for (const [key, messages] of this.sessionState.queuedComposerMessagesBySession.entries()) {
+      const followUps = messages.filter((message) => message.mode === "followUp");
+      if (followUps.length > 0) {
+        queuedComposerMessagesBySession[key] = followUps;
+      }
+    }
+    this.state = {
+      ...this.state,
+      composerAttachmentsBySession,
+      queuedComposerMessagesBySession,
+      revision: this.publishRevision,
+    };
     // Same reasoning as projectStateForView: listeners only read the snapshot or
     // send it over IPC, so it does not need a defensive deep copy.
     const snapshot = this.state;
@@ -4278,10 +4600,13 @@ export class DesktopAppStore {
   }
 
   publishSelectedTranscriptFor(sessionRef: SessionRef): void {
-    if (!this.isSelectedSession(sessionRef)) {
-      return;
+    if (this.isSelectedSession(sessionRef)) {
+      this.publishSelectedTranscript();
     }
-    this.publishSelectedTranscript();
+    const key = sidePaneTabKey(sessionRef.workspaceId, sessionRef.sessionId);
+    if (allSidePaneTabKeys(this.state.forkLayout).has(key)) {
+      this.publishSessionTranscript(sessionRef);
+    }
   }
 
   handleWindowActivation(): void {

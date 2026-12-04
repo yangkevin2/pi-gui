@@ -15,6 +15,13 @@ export type SessionStatus = "idle" | "running" | "failed";
 export type { SessionRole, TimelineToolCall, TranscriptMessage } from "./timeline-types";
 import type { TranscriptMessage } from "./timeline-types";
 import type { ScheduledTaskRecord } from "./scheduled-tasks";
+import { createEmptyForkLayoutState, type ForkLayoutState } from "./fork-layout";
+export type {
+  ForkLayoutState,
+  SidePaneState,
+  SidePaneTab,
+  ThreadCategory,
+} from "./fork-layout";
 export type {
   CreateScheduledTaskInput,
   ScheduledTaskFilter,
@@ -454,6 +461,8 @@ export type ForkThreadInput = {
   /** 0-based rendered user-message index kept as a fallback for older callers. */
   readonly userMessageIndex?: number;
   readonly position?: ForkThreadPosition;
+  /** When true, opens the forked thread in the right-hand side pane without switching the main thread. */
+  readonly openInSidePane?: boolean;
 };
 
 export interface RemoveWorktreeInput {
@@ -477,7 +486,13 @@ export interface DesktopAppState {
   readonly composerDraftSyncSource: ComposerDraftSyncSource;
   readonly composerDraftSyncNonce: number;
   readonly composerAttachments: readonly ComposerAttachment[];
+  readonly composerAttachmentsBySession: Readonly<
+    Record<string, readonly ComposerAttachment[]>
+  >;
   readonly queuedComposerMessages: readonly QueuedComposerMessage[];
+  readonly queuedComposerMessagesBySession: Readonly<
+    Record<string, readonly QueuedComposerMessage[]>
+  >;
   readonly editingQueuedMessageId?: string;
   readonly runtimeByWorkspace: Readonly<Record<string, RuntimeSnapshot>>;
   readonly sessionCommandsBySession: Readonly<Record<string, readonly RuntimeCommandRecord[]>>;
@@ -513,6 +528,7 @@ export interface DesktopAppState {
   readonly threadGrouping: ThreadGrouping;
   /** Folder groups the user collapsed in the sidebar, by workspace id. */
   readonly collapsedWorkspaceIds: readonly string[];
+  readonly forkLayout: ForkLayoutState;
   readonly enableTransparency: boolean;
   readonly startupDiagnostics: readonly StartupDiagnostic[];
   readonly revision: number;
@@ -540,7 +556,9 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     composerDraftSyncSource: "state",
     composerDraftSyncNonce: 0,
     composerAttachments: [],
+    composerAttachmentsBySession: {},
     queuedComposerMessages: [],
+    queuedComposerMessagesBySession: {},
     runtimeByWorkspace: {},
     sessionCommandsBySession: {},
     sessionUsageBySession: {},
@@ -571,6 +589,7 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     sidebarCollapsed: false,
     threadGrouping: "time",
     collapsedWorkspaceIds: [],
+    forkLayout: createEmptyForkLayoutState(),
     enableTransparency: false,
     startupDiagnostics: [],
     revision: 0,

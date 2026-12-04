@@ -23,11 +23,21 @@
   grid-template-columns: minmax(0, 1fr) min(var(--workbench-width, 440px), 65%);
 }
 
-.main--with-side-panel > .topbar {
+.main--with-side-chat {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.main--with-side-chat.main--with-side-panel {
+  grid-template-columns: minmax(0, 1fr) auto min(var(--workbench-width, 440px), 40%);
+}
+
+.main--with-side-panel > .topbar,
+.main--with-side-chat > .topbar {
   grid-column: 1;
 }
 
-.main--with-side-panel > .composer {
+.main--with-side-panel > .composer,
+.main--with-side-chat > .composer {
   grid-column: 1;
 }
 
@@ -35,8 +45,18 @@
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 
-.main--with-side-panel > .startup-diagnostics {
+.main--with-side-panel > .startup-diagnostics,
+.main--with-side-chat > .startup-diagnostics {
   grid-column: 1;
+}
+
+.main--with-side-chat > .side-chat-pane {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
+
+.main--with-side-chat.main--with-side-panel > .workbench {
+  grid-column: 3;
 }
 
 .canvas {

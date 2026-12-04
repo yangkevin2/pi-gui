@@ -1,0 +1,698 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type CSSProperties,
+  type Dispatch,
+  type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type SetStateAction,
+} from "react";
+import type { RuntimeSnapshot } from "@pi-gui/session-driver/runtime-types";
+import type {
+  DesktopAppState,
+  SelectedTranscriptRecord,
+  SessionRecord,
+  SidePaneTab,
+  WorkspaceRecord,
+} from "../../../contracts/desktop-state";
+import type { TimelineTranscriptItem } from "../../../contracts/timeline-types";
+import { sidePaneForSession, sidePaneTabKey } from "../../../contracts/fork-layout";
+import type { PiDesktopApi } from "../../../contracts/ipc";
+import type { SettingsSection } from "../settings/settings-sections";
+import { getEffectiveModelRuntime } from "../settings/model-settings";
+import { deriveModelOnboardingState } from "../settings/model-onboarding";
+import { buildModelOptions } from "../conversation/composer-commands";
+import {
+  extractFilesFromDataTransfer,
+  extractImageFilesFromClipboardData,
+  handleClipboardImageShortcut,
+  hasFilesInDataTransfer,
+  readComposerAttachmentsFromFiles,
+} from "../conversation/composer-attachments";
+import { ComposerPanel } from "../conversation/composer-panel";
+import { ConversationTimeline } from "../conversation/conversation-timeline";
+import { buildDisplayTimelineItems } from "../conversation/timeline-turns";
+import { useMentionMenu } from "../conversation/hooks/use-mention-menu";
+import { useSlashMenu } from "../conversation/hooks/use-slash-menu";
+import { useThreadSearch } from "../conversation/hooks/use-thread-search";
+import { useTimelineViewport } from "../conversation/hooks/use-timeline-viewport";
+import { useTranscriptAnnotations } from "../conversation/annotations/use-transcript-annotations";
+import type { WorkspaceFileLine } from "../conversation/workspace-file-line";
+import { useExtensionToolLabels } from "../extensions/extension-tool-labels";
+import { CloseIcon, PlusIcon } from "../../ui/icons";
+import { PaneResizeHandle } from "../../ui/pane-resize-handle";
+import { usePersistedPaneWidth } from "../../ui/use-persisted-pane-width";
+
+const SIDE_CHAT_WIDTH_RANGE = { min: 340, max: 1800 } as const;
+
+interface SideChatPaneProps {
+  readonly snapshot: DesktopAppState;
+  readonly api: PiDesktopApi;
+  readonly setSnapshot: Dispatch<SetStateAction<DesktopAppState | null>>;
+  readonly updateSnapshot: (
+    setSnapshot: Dispatch<SetStateAction<DesktopAppState | null>>,
+    action: () => Promise<DesktopAppState>,
+  ) => Promise<DesktopAppState>;
+  readonly selectedWorkspace: WorkspaceRecord | undefined;
+  readonly selectedSession: SessionRecord | undefined;
+  readonly onFocusInMain: (target: SidePaneTab) => void;
+  readonly onOpenSettings: (workspaceId: string | undefined, section?: SettingsSection) => void;
+  readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
+}
+
+export function SideChatPane({
+  snapshot,
+  api,
+  setSnapshot,
+  updateSnapshot,
+  selectedWorkspace,
+  selectedSession,
+  onFocusInMain,
+  onOpenSettings,
+  onOpenWorkspaceFileLine,
+}: SideChatPaneProps) {
+  const panelId = useId();
+  const [width, setWidth] = usePersistedPaneWidth(
+    "pi-gui.side-chat-width",
+    SIDE_CHAT_WIDTH_RANGE,
+  );
+  const reset = () => setWidth(undefined);
+
+  const selectedSessionKey =
+    selectedWorkspace && selectedSession
+      ? sidePaneTabKey(selectedWorkspace.id, selectedSession.id)
+      : "";
+  const sidePane = sidePaneForSession(snapshot.forkLayout, selectedSessionKey);
+  const tabs = sidePane.tabs;
+  const activeTab = useMemo(() => {
+    if (tabs.length === 0) return undefined;
+    return (
+      tabs.find((tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) === sidePane.activeTabKey) ??
+      tabs[0]
+    );
+  }, [tabs, sidePane.activeTabKey]);
+
+  const activeTabKey = activeTab ? sidePaneTabKey(activeTab.workspaceId, activeTab.sessionId) : "";
+
+  const sessionLookup = useMemo(() => {
+    const map = new Map<string, { workspace: WorkspaceRecord; session: SessionRecord }>();
+    for (const workspace of snapshot.workspaces) {
+      for (const session of workspace.sessions) {
+        map.set(sidePaneTabKey(workspace.id, session.id), { workspace, session });
+      }
+    }
+    return map;
+  }, [snapshot.workspaces]);
+
+  const activeInfo = activeTabKey ? sessionLookup.get(activeTabKey) : undefined;
+  const activeWorkspace = activeInfo?.workspace;
+  const activeSession = activeInfo?.session;
+  const activeRuntime = activeWorkspace ? snapshot.runtimeByWorkspace[activeWorkspace.id] : undefined;
+  const activeModelRuntime = getEffectiveModelRuntime(snapshot, activeWorkspace);
+  const extensionToolLabels = useExtensionToolLabels(activeRuntime);
+
+  const [transcriptByKey, setTranscriptByKey] = useState<
+    Readonly<Record<string, SelectedTranscriptRecord>>
+  >({});
+  const [draftByKey, setDraftByKey] = useState<Readonly<Record<string, string>>>({});
+  const [forking, setForking] = useState(false);
+  const [forkError, setForkError] = useState<string | null>(null);
+  const timelinePaneRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const focusComposer = useCallback(() => {
+    composerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = api.onSessionTranscriptChanged((record) => {
+      const key = sidePaneTabKey(record.workspaceId, record.sessionId);
+      setTranscriptByKey((current) => ({ ...current, [key]: record }));
+    });
+    return unsubscribe;
+  }, [api]);
+
+  useEffect(() => {
+    if (!activeTab) return;
+    let cancelled = false;
+    void api
+      .getSessionTranscript(activeTab)
+      .then((record) => {
+        if (cancelled || !record) return;
+        const key = sidePaneTabKey(record.workspaceId, record.sessionId);
+        setTranscriptByKey((current) => ({ ...current, [key]: record }));
+      })
+      .catch((error: unknown) => {
+        console.error("[renderer] getSessionTranscript failed", error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, activeTab?.workspaceId, activeTab?.sessionId]);
+
+  const activeTranscriptRecord = activeTabKey ? transcriptByKey[activeTabKey] : undefined;
+  const isTranscriptLoading = Boolean(activeTab) && !activeTranscriptRecord;
+  const isRunning = activeSession?.status === "running";
+
+  const timelineItems = useMemo<readonly TimelineTranscriptItem[]>(() => {
+    const raw = activeTranscriptRecord?.transcript ?? [];
+    return raw.filter((item): item is TimelineTranscriptItem => item.kind !== "pin");
+  }, [activeTranscriptRecord]);
+
+  const timelineRows = useMemo(
+    () =>
+      buildDisplayTimelineItems(timelineItems, {
+        lastTurnRunning: isRunning,
+        runningSince: isRunning ? activeSession?.runningSince : undefined,
+      }),
+    [timelineItems, isRunning, activeSession?.runningSince],
+  );
+
+  const viewport = useTimelineViewport({
+    sessionKey: activeTabKey,
+    rows: timelineRows,
+    active: Boolean(activeTab && activeSession),
+    transcriptReady: !isTranscriptLoading,
+    paneRef: timelinePaneRef,
+  });
+
+  const threadSearch = useThreadSearch(
+    timelinePaneRef,
+    viewport.navigateToElement,
+    viewport.setSearchMode,
+  );
+  const annotations = useTranscriptAnnotations(activeTabKey);
+
+  const activeDraft = activeTabKey ? (draftByKey[activeTabKey] ?? "") : "";
+  const setActiveDraft: Dispatch<SetStateAction<string>> = useCallback(
+    (next) => {
+      if (!activeTabKey) return;
+      setDraftByKey((current) => {
+        const prev = current[activeTabKey] ?? "";
+        const value = typeof next === "function" ? next(prev) : next;
+        return { ...current, [activeTabKey]: value };
+      });
+    },
+    [activeTabKey],
+  );
+
+  const activeAttachments = activeTabKey
+    ? (snapshot.composerAttachmentsBySession[activeTabKey] ?? [])
+    : [];
+  const activeQueuedMessages = activeTabKey
+    ? (snapshot.queuedComposerMessagesBySession[activeTabKey] ?? [])
+    : [];
+
+  const modelOptions = buildModelOptions(activeModelRuntime);
+  const defaultEnabled = modelOptions.some(
+    (m) =>
+      m.providerId === activeModelRuntime?.settings.defaultProvider &&
+      m.modelId === activeModelRuntime?.settings.defaultModelId,
+  );
+  const resolvedProvider =
+    activeSession?.config?.provider ??
+    (defaultEnabled ? activeModelRuntime?.settings.defaultProvider : undefined);
+  const resolvedModelId =
+    activeSession?.config?.modelId ??
+    (defaultEnabled ? activeModelRuntime?.settings.defaultModelId : undefined);
+  const resolvedThinkingLevel =
+    activeSession?.config?.thinkingLevel ?? activeModelRuntime?.settings.defaultThinkingLevel;
+  const modelOnboarding = deriveModelOnboardingState(activeModelRuntime, {
+    provider: resolvedProvider,
+    modelId: resolvedModelId,
+  });
+
+  const slashMenu = useSlashMenu({
+    composerDraft: activeDraft,
+    setComposerDraft: setActiveDraft,
+    selectedRuntime: activeRuntime,
+    selectedModelRuntime: activeModelRuntime,
+    sessionCommands: activeTabKey ? (snapshot.sessionCommandsBySession[activeTabKey] ?? []) : [],
+    commandCompatibility: activeWorkspace
+      ? (snapshot.extensionCommandCompatibilityByWorkspace[activeWorkspace.id] ?? [])
+      : [],
+    selectedSessionKey: activeTabKey,
+    selectedSession: activeSession,
+    selectedWorkspace: activeWorkspace,
+    isRunning,
+    api,
+    setSnapshot,
+    focusComposer,
+    openSettings: onOpenSettings,
+    updateSnapshot,
+    allowTreeCommand: false,
+  });
+
+  const enableMentionExtension = useCallback(
+    (filePath: string) => {
+      if (!activeWorkspace) return Promise.resolve();
+      return updateSnapshot(setSnapshot, () =>
+        api.setExtensionEnabled(activeWorkspace.id, filePath, true),
+      ).then(() => undefined);
+    },
+    [api, activeWorkspace, setSnapshot, updateSnapshot],
+  );
+
+  const mentionMenu = useMentionMenu({
+    composerDraft: activeDraft,
+    setComposerDraft: setActiveDraft,
+    composerRef,
+    workspaceId: activeWorkspace?.id,
+    runtime: activeRuntime,
+    api,
+    onEnableExtension: enableMentionExtension,
+  });
+
+  const handleForkCurrentToSidePane = (sourceMessageIndex?: number) => {
+    const sourceWs = sourceMessageIndex !== undefined ? activeWorkspace : selectedWorkspace;
+    const sourceSess = sourceMessageIndex !== undefined ? activeSession : selectedSession;
+    if (!sourceWs || !sourceSess || forking) return;
+    setForking(true);
+    setForkError(null);
+    const rootWorkspaceId = sourceWs.rootWorkspaceId ?? sourceWs.id;
+    void updateSnapshot(setSnapshot, () =>
+      api.forkThread({
+        sourceWorkspaceId: sourceWs.id,
+        sourceSessionId: sourceSess.id,
+        rootWorkspaceId,
+        environment: "local",
+        ...(sourceMessageIndex !== undefined ? { sourceMessageIndex } : {}),
+        position: "after",
+        openInSidePane: true,
+      }),
+    )
+      .then((next) => {
+        if (next.lastError) {
+          setForkError(next.lastError);
+        }
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setForkError(message);
+        console.error("[renderer] forkThread(openInSidePane) failed", error);
+      })
+      .finally(() => {
+        setForking(false);
+      });
+  };
+
+  const handleSubmit = (options: { readonly deliverAs?: "steer" | "followUp" } = {}) => {
+    if (!activeTab) return;
+    const text = activeDraft.trim();
+    if (!text && activeAttachments.length === 0) return;
+    const key = activeTabKey;
+    const target = activeTab;
+    const deliverAs = isRunning ? (options.deliverAs ?? "followUp") : undefined;
+    setDraftByKey((current) => ({ ...current, [key]: "" }));
+    void updateSnapshot(setSnapshot, () =>
+      api.submitSessionMessage(target, text, deliverAs ? { deliverAs } : undefined),
+    ).catch((error: unknown) => {
+      console.error("[renderer] submitSessionMessage failed", error);
+      setDraftByKey((current) => ({ ...current, [key]: text }));
+    });
+  };
+
+  const handleComposerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      activeTab &&
+      handleClipboardImageShortcut(
+        event,
+        api.readClipboardImage,
+        (clipboardImage) => {
+          void updateSnapshot(setSnapshot, () =>
+            api.addSessionAttachments(activeTab, [clipboardImage]),
+          ).catch((error: unknown) => {
+            console.error("[renderer] addSessionAttachments failed", error);
+          });
+        },
+        (error) => {
+          setForkError(error);
+        },
+      )
+    ) {
+      return;
+    }
+    if (mentionMenu.handleMentionKeyDown(event)) return;
+    if (slashMenu.handleSlashKeyDown(event)) return;
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (isRunning) {
+        handleSubmit({ deliverAs: event.metaKey || event.ctrlKey ? "steer" : "followUp" });
+      } else {
+        handleSubmit();
+      }
+    }
+  };
+
+  const addDroppedOrPastedFiles = async (files: readonly File[]) => {
+    if (!activeTab || files.length === 0) return;
+    try {
+      const attachments = await readComposerAttachmentsFromFiles(files, activeAttachments);
+      if (attachments.length === 0) return;
+      await updateSnapshot(setSnapshot, () => api.addSessionAttachments(activeTab, attachments));
+    } catch (error) {
+      console.error("[renderer] addSessionAttachments failed", error);
+    }
+  };
+
+  const handleComposerPaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
+    const files = extractImageFilesFromClipboardData(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void addDroppedOrPastedFiles(files);
+  };
+
+  const handleComposerDrop = (event: ReactDragEvent<HTMLElement>) => {
+    if (!hasFilesInDataTransfer(event.dataTransfer)) return;
+    event.preventDefault();
+    const files = extractFilesFromDataTransfer(event.dataTransfer);
+    void addDroppedOrPastedFiles(files);
+  };
+
+  const paneStyle: (CSSProperties & { "--side-chat-width": string }) | undefined =
+    width === undefined ? undefined : { "--side-chat-width": `${width}px` };
+
+  return (
+    <aside
+      id={panelId}
+      className="side-chat-pane"
+      data-testid="side-chat-pane"
+      style={paneStyle}
+      aria-label="Side chats"
+    >
+      <PaneResizeHandle
+        className="side-chat-pane__resize-handle"
+        label="Resize side chats pane"
+        controls={panelId}
+        edge="left"
+        bounds={(_pane, container) => ({
+          min: SIDE_CHAT_WIDTH_RANGE.min,
+          max: Math.min(
+            SIDE_CHAT_WIDTH_RANGE.max,
+            Math.max(SIDE_CHAT_WIDTH_RANGE.min, container.clientWidth - 280),
+          ),
+        })}
+        onResize={setWidth}
+        onReset={reset}
+      />
+
+      <div className="side-chat-pane__tabbar" role="tablist" aria-label="Side chat tabs">
+        <div className="side-chat-pane__tabs">
+          {tabs.map((tab) => {
+            const key = sidePaneTabKey(tab.workspaceId, tab.sessionId);
+            const info = sessionLookup.get(key);
+            const title = info?.session.title ?? "Thread";
+            const running = info?.session.status === "running";
+            const isActive = key === activeTabKey;
+            return (
+              <div
+                key={key}
+                className={`side-chat-pane__tab${isActive ? " side-chat-pane__tab--active" : ""}`}
+                role="tab"
+                aria-selected={isActive}
+              >
+                <button
+                  type="button"
+                  className="side-chat-pane__tab-select"
+                  title={title}
+                  onClick={() => {
+                    void updateSnapshot(setSnapshot, () => api.activateSidePaneTab(tab)).catch(
+                      (error: unknown) => {
+                        console.error("[renderer] activateSidePaneTab failed", error);
+                      },
+                    );
+                  }}
+                >
+                  {running ? <span className="side-chat-pane__tab-dot" aria-hidden="true" /> : null}
+                  <span className="side-chat-pane__tab-title">{title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="side-chat-pane__tab-close"
+                  aria-label={`Close and archive ${title}`}
+                  title={
+                    info?.session.pinnedAt ||
+                    (tab.workspaceId === selectedWorkspace?.id &&
+                      tab.sessionId === selectedSession?.id)
+                      ? `Close ${title}`
+                      : `Close and archive ${title}`
+                  }
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const isMainOrPinned =
+                      Boolean(info?.session.pinnedAt) ||
+                      (tab.workspaceId === selectedWorkspace?.id &&
+                        tab.sessionId === selectedSession?.id);
+                    void updateSnapshot(setSnapshot, async () => {
+                      const next = await api.closeSidePaneTab(tab);
+                      return isMainOrPinned ? next : api.archiveSession(tab);
+                    }).catch((error: unknown) => {
+                      console.error("[renderer] closeSidePaneTab/archiveSession failed", error);
+                    });
+                  }}
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className="icon-button side-chat-pane__add"
+            aria-label="Fork current thread to side pane"
+            title="Fork current thread into a new side tab"
+            disabled={!selectedWorkspace || !selectedSession || forking}
+            onClick={() => handleForkCurrentToSidePane()}
+          >
+            <PlusIcon />
+          </button>
+        </div>
+        <div className="side-chat-pane__tabbar-actions">
+          {activeTab ? (
+            <>
+              <button
+                type="button"
+                className="side-chat-pane__focus-main"
+                title="Promote this side chat to the left sidebar without archiving"
+                onClick={() => {
+                  void updateSnapshot(setSnapshot, () => api.closeSidePaneTab(activeTab)).catch(
+                    (error: unknown) => {
+                      console.error("[renderer] promote to sidebar failed", error);
+                    },
+                  );
+                }}
+              >
+                Sidebar
+              </button>
+              <button
+                type="button"
+                className="side-chat-pane__focus-main"
+                title="Promote to sidebar and open in the main pane"
+                onClick={() => {
+                  void updateSnapshot(setSnapshot, () => api.closeSidePaneTab(activeTab))
+                    .then(() => {
+                      onFocusInMain(activeTab);
+                    })
+                    .catch((error: unknown) => {
+                      console.error("[renderer] focus in main failed", error);
+                    });
+                }}
+              >
+                Main
+              </button>
+            </>
+          ) : null}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Hide side chats pane"
+            title="Hide side chats pane"
+            onClick={() => {
+              void updateSnapshot(setSnapshot, () => api.setSidePaneOpen(false)).catch(
+                (error: unknown) => {
+                  console.error("[renderer] setSidePaneOpen failed", error);
+                },
+              );
+            }}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      </div>
+
+      {forkError ? (
+        <div className="side-chat-pane__error" role="alert">
+          <span>{forkError}</span>
+          <button type="button" className="icon-button" onClick={() => setForkError(null)}>
+            <CloseIcon />
+          </button>
+        </div>
+      ) : null}
+
+      {activeTab && activeWorkspace && activeSession ? (
+        <>
+          <section className="canvas canvas--thread side-chat-pane__canvas">
+            <div className="conversation conversation--thread">
+              <ConversationTimeline
+                key={activeTabKey}
+                transcript={timelineItems}
+                running={isRunning}
+                isTranscriptLoading={isTranscriptLoading}
+                viewport={viewport}
+                threadSearch={threadSearch}
+                onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
+                extensionToolLabels={extensionToolLabels}
+                workspacePath={activeWorkspace.path}
+                onForkFromMessage={(messageIndex) => handleForkCurrentToSidePane(messageIndex)}
+                annotations={annotations}
+                platform={api.platform}
+              />
+            </div>
+          </section>
+          <ComposerPanel
+            key={activeTabKey}
+            activeSlashCommand={slashMenu.activeSlashFlow?.command}
+            activeSlashCommandMeta={slashMenu.activeSlashFlow?.command?.description}
+            attachments={activeAttachments}
+            queuedMessages={activeQueuedMessages}
+            composerDraft={activeDraft}
+            composerRef={composerRef}
+            runtime={activeModelRuntime}
+            usage={activeTabKey ? snapshot.sessionUsageBySession[activeTabKey] : undefined}
+            extensionFlags={snapshot.extensionFlagsBySession[activeTabKey]}
+            provider={resolvedProvider}
+            modelId={resolvedModelId}
+            thinkingLevel={resolvedThinkingLevel}
+            onClearSlashCommand={slashMenu.resetSlashUi}
+            onComposerKeyDown={handleComposerKeyDown}
+            onComposerPaste={handleComposerPaste}
+            onComposerDrop={handleComposerDrop}
+            onPickAttachments={() => {
+              void updateSnapshot(setSnapshot, () => api.pickSessionAttachments(activeTab)).catch(
+                (error: unknown) => {
+                  console.error("[renderer] pickSessionAttachments failed", error);
+                },
+              );
+            }}
+            onRemoveAttachment={(attachmentId) => {
+              void updateSnapshot(setSnapshot, () =>
+                api.removeSessionAttachment(activeTab, attachmentId),
+              ).catch((error: unknown) => {
+                console.error("[renderer] removeSessionAttachment failed", error);
+              });
+            }}
+            onEditQueuedMessage={(messageId) => {
+              const targetMsg = activeQueuedMessages.find((m) => m.id === messageId);
+              if (targetMsg?.text) {
+                setActiveDraft(targetMsg.text);
+              }
+              void updateSnapshot(setSnapshot, () =>
+                api.removeSessionQueuedMessage(activeTab, messageId),
+              ).catch((error: unknown) => {
+                console.error("[renderer] removeSessionQueuedMessage failed", error);
+              });
+            }}
+            onCancelQueuedEdit={() => undefined}
+            onRemoveQueuedMessage={(messageId) => {
+              void updateSnapshot(setSnapshot, () =>
+                api.removeSessionQueuedMessage(activeTab, messageId),
+              ).catch((error: unknown) => {
+                console.error("[renderer] removeSessionQueuedMessage failed", error);
+              });
+            }}
+            onSteerQueuedMessage={(messageId) => {
+              void updateSnapshot(setSnapshot, () =>
+                api.steerSessionQueuedMessage(activeTab, messageId),
+              ).catch((error: unknown) => {
+                console.error("[renderer] steerSessionQueuedMessage failed", error);
+              });
+            }}
+            onSelectSlashCommand={(command) => {
+              slashMenu.applySlashCommandSelection(command, "click");
+            }}
+            onSelectSlashOption={(option) => {
+              slashMenu.applySlashOptionSelection(option);
+            }}
+            onSetModel={(provider, modelId) => {
+              void updateSnapshot(setSnapshot, () =>
+                api.setSessionModel(activeTab.workspaceId, activeTab.sessionId, provider, modelId),
+              ).catch((error: unknown) => {
+                console.error("[renderer] setSessionModel failed", error);
+              });
+            }}
+            onSetThinking={(level) => {
+              void updateSnapshot(setSnapshot, () =>
+                api.setSessionThinkingLevel(
+                  activeTab.workspaceId,
+                  activeTab.sessionId,
+                  level as NonNullable<RuntimeSnapshot["settings"]["defaultThinkingLevel"]>,
+                ),
+              ).catch((error: unknown) => {
+                console.error("[renderer] setSessionThinkingLevel failed", error);
+              });
+            }}
+            modelOnboarding={modelOnboarding}
+            onOpenModelSettings={(section) =>
+              onOpenSettings(activeWorkspace.rootWorkspaceId ?? activeWorkspace.id, section)
+            }
+            onSubmit={() => {
+              if (isRunning && !activeDraft.trim() && activeAttachments.length === 0) {
+                void updateSnapshot(setSnapshot, () => api.cancelSessionRun(activeTab)).catch(
+                  (error: unknown) => {
+                    console.error("[renderer] cancelSessionRun failed", error);
+                  },
+                );
+                return;
+              }
+              handleSubmit();
+            }}
+            onStop={() => {
+              void updateSnapshot(setSnapshot, () => api.cancelSessionRun(activeTab)).catch(
+                (error: unknown) => {
+                  console.error("[renderer] cancelSessionRun failed", error);
+                },
+              );
+            }}
+            selectedSession={activeSession}
+            selectedSlashCommand={
+              slashMenu.activeSlashOptionCommand ?? slashMenu.selectedSlashCommand
+            }
+            selectedSlashOption={slashMenu.selectedSlashOption}
+            slashOptionEmptyState={slashMenu.slashOptionEmptyState}
+            setComposerDraft={setActiveDraft}
+            showSlashOptionMenu={slashMenu.showSlashOptionMenu}
+            showSlashMenu={slashMenu.showSlashMenu}
+            slashOptions={slashMenu.slashOptions}
+            slashSections={slashMenu.slashSections}
+            showMentionMenu={mentionMenu.showMentionMenu}
+            mentionOptions={mentionMenu.mentionOptions}
+            selectedMentionIndex={mentionMenu.selectedIndex}
+            onSelectMention={mentionMenu.insertMention}
+            onEnableMentionExtension={mentionMenu.enableMentionExtension}
+            extensionDockExpanded={false}
+            onToggleExtensionDock={() => undefined}
+            onDismissExtensionDock={() => undefined}
+            annotations={annotations}
+          />
+        </>
+      ) : (
+        <div className="side-chat-pane__empty side-chat-pane__empty--center">
+          <p>Fork the current thread or right-click any thread → &ldquo;Open in side pane&rdquo;.</p>
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={!selectedWorkspace || !selectedSession || forking}
+            onClick={() => handleForkCurrentToSidePane()}
+          >
+            {forking ? "Forking…" : "Fork current thread here"}
+          </button>
+        </div>
+      )}
+    </aside>
+  );
+}

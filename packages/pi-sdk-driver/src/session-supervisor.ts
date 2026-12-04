@@ -3306,6 +3306,14 @@ function resolveForkSourceEntry(
   }
 
   if (options.userMessageIndex === undefined) {
+    if (options.position === "after") {
+      for (let i = messageEntries.length - 1; i >= 0; i -= 1) {
+        const entry = messageEntries[i]!;
+        if (entry.message.role === "assistant" || entry.message.role === "user") {
+          return entry;
+        }
+      }
+    }
     return undefined;
   }
 

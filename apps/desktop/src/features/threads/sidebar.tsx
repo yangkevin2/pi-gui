@@ -41,9 +41,11 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CloseIcon,
   CustomizeSidebarIcon,
   ExtensionIcon,
   FolderIcon,
+  PencilIcon,
   PinIcon,
   PlusIcon,
   RestoreIcon,
@@ -174,6 +176,10 @@ export function Sidebar(props: SidebarProps) {
     sidebarWidth === undefined ? undefined : { "--sidebar-width": `${sidebarWidth}px` };
   const [activeId, setActiveId] = useState<string | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [renamingCategoryId, setRenamingCategoryId] = useState<string | null>(null);
+  const [renameCategoryDraft, setRenameCategoryDraft] = useState("");
   const [expandedHistory, setExpandedHistory] = useState<ReadonlySet<string>>(() => new Set());
   const [collapsedThreads, setCollapsedThreads] = useState<ReadonlySet<string>>(() => new Set());
   const toggleThread = (key: string) =>
@@ -523,6 +529,18 @@ export function Sidebar(props: SidebarProps) {
         <div className="section__head">
           <span>Threads</span>
           <div className="section__tools">
+            <button
+              aria-label="New category"
+              title="New category"
+              className="icon-button"
+              type="button"
+              onClick={() => {
+                setCreatingCategory(true);
+                setNewCategoryName("");
+              }}
+            >
+              <PlusIcon />
+            </button>
             <ThreadGroupingControl
               grouping={threadGrouping}
               onChange={(grouping) => {
@@ -584,6 +602,196 @@ export function Sidebar(props: SidebarProps) {
               }}
             >
               <div className="workspace-list" data-testid="workspace-list">
+                {creatingCategory ? (
+                  <form
+                    className="workspace-rename category-create-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const trimmed = newCategoryName.trim();
+                      setCreatingCategory(false);
+                      setNewCategoryName("");
+                      if (!trimmed) return;
+                      void updateSnapshot(setSnapshot, () =>
+                        api.createThreadCategory(trimmed),
+                      ).catch((error: unknown) => {
+                        console.error("[renderer] createThreadCategory failed", error);
+                      });
+                    }}
+                  >
+                    <input
+                      aria-label="New category name"
+                      className="workspace-rename__input"
+                      placeholder="Category name (e.g. Waiting)"
+                      autoFocus
+                      value={newCategoryName}
+                      onChange={(event) => setNewCategoryName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          setCreatingCategory(false);
+                          setNewCategoryName("");
+                        }
+                      }}
+                    />
+                    <div className="workspace-rename__actions">
+                      <button
+                        className="workspace-rename__button"
+                        type="button"
+                        onClick={() => {
+                          setCreatingCategory(false);
+                          setNewCategoryName("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="workspace-rename__button workspace-rename__button--primary"
+                        type="submit"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
+                {threadSidebarModel.categoryGroups.length > 0 ? (
+                  <div className="category-section" data-testid="category-section">
+                    {threadSidebarModel.categoryGroups.map((group) => {
+                      const isCollapsed = Boolean(group.category.collapsed);
+                      const isRenaming = renamingCategoryId === group.category.id;
+                      return (
+                        <section
+                          key={group.category.id}
+                          className="workspace-group category-group"
+                          data-category-id={group.category.id}
+                        >
+                          <div className="workspace-row category-row">
+                            <button
+                              className="workspace-row__select"
+                              type="button"
+                              aria-expanded={!isCollapsed}
+                              onClick={() => {
+                                void updateSnapshot(setSnapshot, () =>
+                                  api.setThreadCategoryCollapsed(group.category.id, !isCollapsed),
+                                ).catch((error: unknown) => {
+                                  console.error(
+                                    "[renderer] setThreadCategoryCollapsed failed",
+                                    error,
+                                  );
+                                });
+                              }}
+                            >
+                              <span className="category-row__chevron" aria-hidden="true">
+                                {isCollapsed ? <ChevronRightIcon /> : <ChevronDownIcon />}
+                              </span>
+                              <span className="workspace-row__icon" aria-hidden="true">
+                                <FolderIcon />
+                              </span>
+                              <span className="workspace-row__name">{group.category.name}</span>
+                              {group.threads.length > 0 ? (
+                                <span className="category-row__count">{group.threads.length}</span>
+                              ) : null}
+                            </button>
+                            <span className="category-row__actions">
+                              <button
+                                aria-label={`Rename category ${group.category.name}`}
+                                className="icon-button"
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  setRenamingCategoryId(group.category.id);
+                                  setRenameCategoryDraft(group.category.name);
+                                }}
+                              >
+                                <PencilIcon />
+                              </button>
+                              <button
+                                aria-label={`Delete category ${group.category.name}`}
+                                className="icon-button"
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void updateSnapshot(setSnapshot, () =>
+                                    api.deleteThreadCategory(group.category.id),
+                                  ).catch((error: unknown) => {
+                                    console.error(
+                                      "[renderer] deleteThreadCategory failed",
+                                      error,
+                                    );
+                                  });
+                                }}
+                              >
+                                <CloseIcon />
+                              </button>
+                            </span>
+                          </div>
+                          {isRenaming ? (
+                            <form
+                              className="workspace-rename category-create-form"
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                const trimmed = renameCategoryDraft.trim();
+                                setRenamingCategoryId(null);
+                                if (!trimmed) return;
+                                void updateSnapshot(setSnapshot, () =>
+                                  api.renameThreadCategory(group.category.id, trimmed),
+                                ).catch((error: unknown) => {
+                                  console.error("[renderer] renameThreadCategory failed", error);
+                                });
+                              }}
+                            >
+                              <input
+                                aria-label={`Rename category ${group.category.name}`}
+                                className="workspace-rename__input"
+                                autoFocus
+                                onFocus={(event) => event.currentTarget.select()}
+                                value={renameCategoryDraft}
+                                onChange={(event) => setRenameCategoryDraft(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Escape") {
+                                    event.preventDefault();
+                                    setRenamingCategoryId(null);
+                                  }
+                                }}
+                              />
+                              <div className="workspace-rename__actions">
+                                <button
+                                  className="workspace-rename__button"
+                                  type="button"
+                                  onClick={() => setRenamingCategoryId(null)}
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  className="workspace-rename__button workspace-rename__button--primary"
+                                  type="submit"
+                                >
+                                  Save
+                                </button>
+                              </div>
+                            </form>
+                          ) : null}
+                          {!isCollapsed && group.threads.length > 0 ? (
+                            <div className="session-list">
+                              {group.threads.map((thread) => (
+                                <HistoryThreadRow
+                                  key={sessionThreadKey(thread)}
+                                  thread={thread}
+                                  showContext
+                                  selectedWorkspace={selectedWorkspace}
+                                  selectedSession={selectedSession}
+                                  threadMenu={threadMenu}
+                                  onArchiveSession={onArchiveSession}
+                                  onSelectSession={onSelectSession}
+                                  onSetSessionPinned={onSetSessionPinned}
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+                        </section>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <SortableContext items={rootGroupIds} strategy={verticalListSortingStrategy}>
                   {rootGroups.map((group) => (
                     <SortableWorkspaceFolder
@@ -1707,6 +1915,14 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
             </span>
           </button>
           <span className="session-row__trailing">
+            {children.length > 0 && !overlay ? (
+              <span
+                className="session-row__child-count"
+                title={`${children.length} ${children.length === 1 ? "fork" : "forks"}`}
+              >
+                {children.length}
+              </span>
+            ) : null}
             {thread.environment.kind === "worktree" ? (
               <span className="session-row__workspace-icon" aria-hidden="true" title="Worktree">
                 <WorktreeIcon />

@@ -286,6 +286,24 @@ export async function forkThread(
     }
     store.updateSessionConfig(session.ref, session.config);
     store.recordExtensionFlags(session.ref, extensionFlagValues);
+    await store.recordForkLink({
+      id: `fork:${session.ref.workspaceId}:${session.ref.sessionId}`,
+      parentWorkspaceId: input.sourceWorkspaceId,
+      parentSessionId: input.sourceSessionId,
+      childWorkspaceId: session.ref.workspaceId,
+      childSessionId: session.ref.sessionId,
+      title: session.title,
+      status: "complete",
+    });
+
+    if (input.openInSidePane) {
+      await store.reloadTranscriptFromDriver(session.ref);
+      await store.openForkedSessionInSidePane(sourceRef, session.ref);
+      return store.refreshState({
+        clearLastError: true,
+        refreshWorktrees: input.environment === "worktree",
+      });
+    }
 
     // Set selection eagerly so subscription replay events read the new session ID.
     store.setActiveSession(session.ref);
