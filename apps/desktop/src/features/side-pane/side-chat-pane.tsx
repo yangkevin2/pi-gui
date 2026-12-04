@@ -521,6 +521,14 @@ export function SideChatPane({
       data-testid="side-chat-pane"
       style={paneStyle}
       aria-label="Side chats"
+      onPointerDown={() => {
+        if (!activeTab || !activeSession?.hasUnseenUpdate) return;
+        void updateSnapshot(setSnapshot, () => api.markSessionRead(activeTab)).catch(
+          (error: unknown) => {
+            console.error("[renderer] markSessionRead(side-pane) failed", error);
+          },
+        );
+      }}
     >
       <PaneResizeHandle
         className="side-chat-pane__resize-handle"

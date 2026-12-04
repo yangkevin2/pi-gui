@@ -4622,7 +4622,21 @@ export class DesktopAppStore {
       this.reconcileWorkspaceOnFocus(activeWorkspaceId);
     }
 
-    if (!this.markSelectedSessionViewedIfVisible()) {
+    let marked = this.markSelectedSessionViewedIfVisible();
+    const ownerKey = this.currentSidePaneOwnerKey();
+    const activePane = ownerKey ? this.state.forkLayout.sidePaneBySession[ownerKey] : undefined;
+    if (activePane?.open && activePane.tabs.length > 0) {
+      const activeTab =
+        activePane.tabs.find(
+          (tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) === activePane.activeTabKey,
+        ) ?? activePane.tabs[0];
+      if (activeTab && this.sessionFromState(activeTab)?.hasUnseenUpdate) {
+        this.markSessionViewed(activeTab);
+        marked = true;
+      }
+    }
+
+    if (!marked) {
       return;
     }
 

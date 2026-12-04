@@ -1027,7 +1027,21 @@ export default function App() {
         />
       ) : null}
 
-      <main className={mainClassName} style={workbenchWidth.style}>
+      <main
+        className={mainClassName}
+        style={workbenchWidth.style}
+        onPointerDown={() => {
+          if (!selectedWorkspace || !selectedSession?.hasUnseenUpdate) return;
+          void updateSnapshot(setSnapshot, () =>
+            api.markSessionRead({
+              workspaceId: selectedWorkspace.id,
+              sessionId: selectedSession.id,
+            }),
+          ).catch((error: unknown) => {
+            console.error("[renderer] markSessionRead(main) failed", error);
+          });
+        }}
+      >
         <Topbar
           activeView={snapshot.activeView}
           rootWorkspace={
