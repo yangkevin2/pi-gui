@@ -475,3 +475,67 @@ test("multiple side-chat tabs, independent drafts, background streaming, queued 
     await run.close();
   }
 });
+
+test("persisted side-pane tabs restore cleanly with zero errors after app restart", async () => {
+  test.setTimeout(30_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("repro-restart-ws");
+  let mainSessionId = "";
+  let mainWorkspaceId = "";
+
+  const r1 = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const w = await r1.firstWindow();
+    await createNamedThread(w, "Parent thread");
+    const st = await getDesktopState(w);
+    mainSessionId = st.selectedSessionId;
+    mainWorkspaceId = st.selectedWorkspaceId;
+  } finally {
+    await r1.close();
+  }
+
+  const sf = await sessionFilePathFromCatalog(userDataDir, {
+    workspaceId: mainWorkspaceId,
+    sessionId: mainSessionId,
+  });
+  await appendMessagesToSessionFile(sf, [
+    { role: "user", text: "Hello parent" },
+    { role: "assistant", text: "Reply parent" },
+  ]);
+
+  const r2 = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const w = await r2.firstWindow();
+    await w.getByTestId("toggle-side-chats").click();
+    const sp = w.getByTestId("side-chat-pane");
+    await sp.getByRole("button", { name: "Fork current thread here" }).click();
+    await expect(sp).toContainText("Reply parent");
+  } finally {
+    await r2.close();
+  }
+
+  const r3 = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const w = await r3.firstWindow();
+    const errors: string[] = [];
+    w.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    w.on("pageerror", (err) => errors.push(String(err)));
+    const sp = w.getByTestId("side-chat-pane");
+    await expect(sp).toBeVisible();
+    await expect(sp).toContainText("Reply parent");
+    expect(errors).toEqual([]);
+  } finally {
+    await r3.close();
+  }
+});

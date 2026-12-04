@@ -748,7 +748,7 @@ export class DesktopAppStore {
   }
 
   async openForkedSessionInSidePane(parentRef: SessionRef, childRef: SessionRef): Promise<void> {
-    await this.ensureSessionSubscribed(childRef);
+    await this.ensureSessionSubscription(childRef);
     const ownerKey = sidePaneTabKey(parentRef.workspaceId, parentRef.sessionId);
     const key = sidePaneTabKey(childRef.workspaceId, childRef.sessionId);
     await this.updateSidePaneForOwner(ownerKey, (pane) => {
@@ -841,8 +841,8 @@ export class DesktopAppStore {
     const ref = toSessionRef(target);
     const ownerKey =
       this.currentSidePaneOwnerKey() ?? sidePaneTabKey(ref.workspaceId, ref.sessionId);
-    await this.ensureSessionSubscribed(ref);
     await this.ensureTranscriptLoaded(ref);
+    await this.ensureSessionSubscription(ref);
     const key = sidePaneTabKey(ref.workspaceId, ref.sessionId);
     const state = await this.updateSidePaneForOwner(ownerKey, (pane) => {
       const exists = pane.tabs.some(
@@ -865,8 +865,8 @@ export class DesktopAppStore {
     const ref = toSessionRef(target);
     const ownerKey = this.currentSidePaneOwnerKey();
     if (!ownerKey) return this.emit();
-    await this.ensureSessionSubscribed(ref);
     await this.ensureTranscriptLoaded(ref);
+    await this.ensureSessionSubscription(ref);
     await this.markSessionRead(target);
     const key = sidePaneTabKey(ref.workspaceId, ref.sessionId);
     const state = await this.updateSidePaneForOwner(ownerKey, (pane) => ({
@@ -919,11 +919,8 @@ export class DesktopAppStore {
   ): Promise<SelectedTranscriptRecord | null> {
     await this.initialize();
     const sessionRef = toSessionRef(target);
-    if (!this.sessionFromState(sessionRef)) {
-      return null;
-    }
-    await this.ensureSessionSubscribed(sessionRef);
     await this.ensureTranscriptLoaded(sessionRef);
+    await this.ensureSessionSubscription(sessionRef);
     return this.buildSelectedTranscriptRecord(sessionRef);
   }
 

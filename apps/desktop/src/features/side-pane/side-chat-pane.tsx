@@ -119,6 +119,10 @@ export function SideChatPane({
   const [transcriptByKey, setTranscriptByKey] = useState<
     Readonly<Record<string, SelectedTranscriptRecord>>
   >({});
+  const [transcriptFailedByKey, setTranscriptFailedByKey] = useState<
+    Readonly<Record<string, { readonly retrying: boolean }>>
+  >({});
+  const [transcriptRetryNonce, setTranscriptRetryNonce] = useState(0);
   const [draftByKey, setDraftByKey] = useState<Readonly<Record<string, string>>>({});
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
@@ -140,23 +144,59 @@ export function SideChatPane({
   useEffect(() => {
     if (!activeTab) return;
     let cancelled = false;
-    void api
-      .getSessionTranscript(activeTab)
-      .then((record) => {
-        if (cancelled || !record) return;
-        const key = sidePaneTabKey(record.workspaceId, record.sessionId);
-        setTranscriptByKey((current) => ({ ...current, [key]: record }));
-      })
-      .catch((error: unknown) => {
-        console.error("[renderer] getSessionTranscript failed", error);
-      });
+    const tabKey = sidePaneTabKey(activeTab.workspaceId, activeTab.sessionId);
+    const load = (attempt: number) => {
+      void api
+        .getSessionTranscript(activeTab)
+        .then((record) => {
+          if (cancelled) return;
+          if (!record) {
+            if (attempt < 2) {
+              window.setTimeout(() => {
+                if (!cancelled) load(attempt + 1);
+              }, 400);
+            } else {
+              setTranscriptFailedByKey((current) => ({
+                ...current,
+                [tabKey]: { retrying: false },
+              }));
+            }
+            return;
+          }
+          const key = sidePaneTabKey(record.workspaceId, record.sessionId);
+          setTranscriptByKey((current) => ({ ...current, [key]: record }));
+          setTranscriptFailedByKey((current) => {
+            if (!(key in current)) return current;
+            const next = { ...current };
+            delete next[key];
+            return next;
+          });
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          console.error("[renderer] getSessionTranscript failed", error);
+          if (attempt < 1) {
+            window.setTimeout(() => {
+              if (!cancelled) load(attempt + 1);
+            }, 400);
+          } else {
+            setTranscriptFailedByKey((current) => ({
+              ...current,
+              [tabKey]: { retrying: false },
+            }));
+          }
+        });
+    };
+    load(0);
     return () => {
       cancelled = true;
     };
-  }, [api, activeTab?.workspaceId, activeTab?.sessionId]);
+  }, [api, activeTab?.workspaceId, activeTab?.sessionId, Boolean(activeSession), transcriptRetryNonce]);
 
   const activeTranscriptRecord = activeTabKey ? transcriptByKey[activeTabKey] : undefined;
-  const isTranscriptLoading = Boolean(activeTab) && !activeTranscriptRecord;
+  const activeTranscriptFailed = activeTabKey ? (transcriptFailedByKey[activeTabKey] ?? null) : null;
+  const isTranscriptLoading =
+    Boolean(activeTab) && !activeTranscriptRecord && !activeTranscriptFailed;
   const isRunning = activeSession?.status === "running";
 
   const timelineItems = useMemo<readonly TimelineTranscriptItem[]>(() => {
@@ -401,7 +441,23 @@ export function SideChatPane({
         onReset={reset}
       />
 
-      <div className="side-chat-pane__tabbar" role="tablist" aria-label="Side chat tabs">
+      <div
+        className="side-chat-pane__tabbar"
+        role="tablist"
+        aria-label="Side chat tabs"
+        onDoubleClick={(event) => {
+          const target = event.target;
+          if (
+            !(target instanceof HTMLElement) ||
+            target.closest("button, .side-chat-pane__tab, .side-chat-pane__tabbar-actions")
+          ) {
+            return;
+          }
+          void api.toggleWindowMaximize().catch((error: unknown) => {
+            console.error("[renderer] toggleWindowMaximize failed", error);
+          });
+        }}
+      >
         <div className="side-chat-pane__tabs">
           {tabs.map((tab) => {
             const key = sidePaneTabKey(tab.workspaceId, tab.sessionId);
@@ -543,6 +599,15 @@ export function SideChatPane({
                 transcript={timelineItems}
                 running={isRunning}
                 isTranscriptLoading={isTranscriptLoading}
+                transcriptFailed={activeTranscriptFailed}
+                onRetryTranscript={() => {
+                  if (!activeTabKey) return;
+                  setTranscriptFailedByKey((current) => ({
+                    ...current,
+                    [activeTabKey]: { retrying: true },
+                  }));
+                  setTranscriptRetryNonce((n) => n + 1);
+                }}
                 viewport={viewport}
                 threadSearch={threadSearch}
                 onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}

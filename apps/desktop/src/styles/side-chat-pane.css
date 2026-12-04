@@ -30,15 +30,22 @@
 }
 
 .side-chat-pane__tabbar {
+  -webkit-app-region: drag;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: var(--topbar-height, 42px);
+  height: 48px;
   padding: 0 8px;
   border-bottom: 1px solid var(--border-default);
   background: var(--main);
   flex-shrink: 0;
+}
+
+.side-chat-pane__tabbar button,
+.side-chat-pane__tab,
+.side-chat-pane__tabbar-actions {
+  -webkit-app-region: no-drag;
 }
 
 .side-chat-pane__tabs {
