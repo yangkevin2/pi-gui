@@ -2,9 +2,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  width: var(--side-chat-width, 500px);
+  width: clamp(340px, var(--side-chat-ratio, 45cqw), calc(100cqw - 280px));
   min-width: 340px;
-  max-width: 80vw;
   height: 100%;
   border-left: 1px solid var(--border-heavy);
   background: var(--main);

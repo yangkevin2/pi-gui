@@ -191,3 +191,57 @@ test("buildThreadSidebarModel omits unpinned side-pane tabs from the left sideba
   expect(model.workspaceGroups[0]?.threads.map((t) => t.session.id)).toEqual(["parent-1"]);
   expect(model.workspaceGroups[0]?.threads[0]?.children).toBeUndefined();
 });
+
+test("buildThreadSidebarModel rolls up running side-pane tab status onto parent until promoted", () => {
+  const base = createEmptyDesktopAppState();
+  const makeState = (inSidePane: boolean): DesktopAppState => ({
+    ...base,
+    selectedWorkspaceId: "ws-1",
+    selectedSessionId: "parent-1",
+    workspaces: [
+      {
+        id: "ws-1",
+        name: "precog8",
+        path: "/tmp/precog8",
+        kind: "primary",
+        sessions: [
+          {
+            id: "parent-1",
+            title: "Main task",
+            updatedAt: "2026-12-03T00:00:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+          {
+            id: "side-fork-1",
+            title: "Main task (fork)",
+            updatedAt: "2026-12-03T01:00:00.000Z",
+            status: "running",
+            hasUnseenUpdate: false,
+          },
+        ],
+      },
+    ],
+    forkLayout: {
+      version: 1,
+      forkLinks: [],
+      categories: [],
+      categoryIdBySession: {},
+      sidePaneBySession: inSidePane
+        ? {
+            "ws-1:parent-1": {
+              open: true,
+              tabs: [{ workspaceId: "ws-1", sessionId: "side-fork-1" }],
+              activeTabKey: "ws-1:side-fork-1",
+            },
+          }
+        : {},
+    },
+  });
+
+  const whileInSidePane = buildThreadSidebarModel(makeState(true));
+  expect(whileInSidePane.workspaceGroups[0]?.threads[0]?.sidePaneStatus).toBe("running");
+
+  const afterPromoted = buildThreadSidebarModel(makeState(false));
+  expect(afterPromoted.workspaceGroups[0]?.threads[0]?.sidePaneStatus).toBeUndefined();
+});

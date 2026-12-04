@@ -1775,13 +1775,13 @@ function SortablePinnedThreadRow({
 function sessionIndicatorVariant(
   thread: ThreadListEntry,
 ): "running" | "failed" | "unseen" | "none" {
-  if (thread.session.status === "running") {
+  if (thread.session.status === "running" || thread.sidePaneStatus === "running") {
     return "running";
   }
-  if (thread.session.status === "failed") {
+  if (thread.session.status === "failed" || thread.sidePaneStatus === "failed") {
     return "failed";
   }
-  if (thread.session.hasUnseenUpdate) {
+  if (thread.session.hasUnseenUpdate || thread.sidePaneStatus === "unseen") {
     return "unseen";
   }
   return "none";

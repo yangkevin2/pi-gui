@@ -483,6 +483,7 @@ export interface DesktopAppState {
   readonly selectedSessionId: string;
   readonly activeView: AppView;
   readonly composerDraft: string;
+  readonly composerDraftsBySession: Readonly<Record<string, string>>;
   readonly composerDraftSyncSource: ComposerDraftSyncSource;
   readonly composerDraftSyncNonce: number;
   readonly composerAttachments: readonly ComposerAttachment[];
@@ -553,6 +554,7 @@ export function createEmptyDesktopAppState(): DesktopAppState {
     selectedSessionId: "",
     activeView: "threads",
     composerDraft: "",
+    composerDraftsBySession: {},
     composerDraftSyncSource: "state",
     composerDraftSyncNonce: 0,
     composerAttachments: [],

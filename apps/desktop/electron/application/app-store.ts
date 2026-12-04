@@ -4560,6 +4560,12 @@ export class DesktopAppStore {
     // happens to climb back past the renderer's high-water mark. Stamp the
     // revision at the publish point instead of trusting the mutation sites.
     this.publishRevision = Math.max(this.publishRevision, this.state.revision) + 1;
+    const composerDraftsBySession: Record<string, string> = {};
+    for (const [key, draft] of this.sessionState.composerDraftsBySession.entries()) {
+      if (draft.length > 0) {
+        composerDraftsBySession[key] = draft;
+      }
+    }
     const composerAttachmentsBySession: Record<string, readonly ComposerAttachment[]> = {};
     for (const [key, attachments] of this.sessionState.composerAttachmentsBySession.entries()) {
       if (attachments.length > 0) {
@@ -4575,6 +4581,7 @@ export class DesktopAppStore {
     }
     this.state = {
       ...this.state,
+      composerDraftsBySession,
       composerAttachmentsBySession,
       queuedComposerMessagesBySession,
       revision: this.publishRevision,

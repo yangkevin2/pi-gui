@@ -17,6 +17,7 @@
   min-width: 0;
   overflow: hidden;
   position: relative;
+  container-type: inline-size;
 }
 
 .main--with-side-panel {
@@ -37,12 +38,22 @@
 }
 
 .main--with-side-panel > .composer,
-.main--with-side-chat > .composer {
+.main--with-side-chat > .composer,
+.main--with-side-panel > .scheduled-task-chip,
+.main--with-side-chat > .scheduled-task-chip {
   grid-column: 1;
+}
+
+.main:has(> .scheduled-task-chip) {
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
 }
 
 .main--with-startup-diagnostics {
   grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.main--with-startup-diagnostics:has(> .scheduled-task-chip) {
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
 }
 
 .main--with-side-panel > .startup-diagnostics,

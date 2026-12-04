@@ -33,6 +33,8 @@ export interface ThreadListEntry {
   readonly parentKey?: string;
   /** Child threads drawn nested under this row, most recent first. */
   readonly children?: readonly ThreadListEntry[];
+  /** Rolled-up status from active side-pane tabs owned by this thread. */
+  readonly sidePaneStatus?: "running" | "failed" | "unseen";
 }
 
 export interface WorkspaceThreadGroup {
@@ -82,14 +84,38 @@ export function buildThreadSidebarModel(
     state.selectedWorkspaceId && state.selectedSessionId
       ? sidePaneTabKey(state.selectedWorkspaceId, state.selectedSessionId)
       : "";
+  const allSessionsByKey = new Map<string, SessionRecord>();
+  for (const workspace of state.workspaces) {
+    for (const session of workspace.sessions) {
+      allSessionsByKey.set(sidePaneTabKey(workspace.id, session.id), session);
+    }
+  }
+  const sidePaneStatusOf = (ownerKey: string): "running" | "failed" | "unseen" | undefined => {
+    const tabs = state.forkLayout?.sidePaneBySession[ownerKey]?.tabs;
+    if (!tabs || tabs.length === 0) return undefined;
+    let status: "running" | "failed" | "unseen" | undefined;
+    for (const tab of tabs) {
+      const session = allSessionsByKey.get(sidePaneTabKey(tab.workspaceId, tab.sessionId));
+      if (!session || session.archivedAt) continue;
+      if (session.status === "running") return "running";
+      if (session.status === "failed") status = "failed";
+      else if (session.hasUnseenUpdate && !status) status = "unseen";
+    }
+    return status;
+  };
   const hiddenSidePaneKeys = allSidePaneTabKeys(state.forkLayout);
   if (mainSelectedKey) hiddenSidePaneKeys.delete(mainSelectedKey);
-  const rawEntries = collectThreadEntries(state).filter(
-    (entry) =>
-      entry.session.pinnedAt ||
-      entry.session.archivedAt ||
-      !hiddenSidePaneKeys.has(sessionThreadKey(entry)),
-  );
+  const rawEntries = collectThreadEntries(state)
+    .filter(
+      (entry) =>
+        entry.session.pinnedAt ||
+        entry.session.archivedAt ||
+        !hiddenSidePaneKeys.has(sessionThreadKey(entry)),
+    )
+    .map((entry) => {
+      const sidePaneStatus = sidePaneStatusOf(sessionThreadKey(entry));
+      return sidePaneStatus ? { ...entry, sidePaneStatus } : entry;
+    });
   const entries = nestThreads(rawEntries, state.childThreadLinks);
   const categoryIdBySession = state.forkLayout?.categoryIdBySession ?? {};
   const categories = state.forkLayout?.categories ?? [];

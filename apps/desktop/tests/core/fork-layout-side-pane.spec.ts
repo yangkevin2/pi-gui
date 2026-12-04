@@ -180,10 +180,19 @@ test("categories, nested forks, geometry, live streaming, and per-thread side-ch
     await createNamedThread(window, "Second task");
     await expect(window.getByTestId("side-chat-pane")).toHaveCount(0);
 
-    // Switch back to Main task -> side pane returns with the forked tab!
+    // Switch back to Main task -> side pane returns with the forked tab AND stays scrolled to the bottom!
     await window.locator(`[data-session-id="${mainSessionId}"]`).click();
     await expect(window.getByTestId("side-chat-pane")).toBeVisible();
     await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+    await expect(sidePane).toContainText("Live streamed side-chat reply!");
+    await expect
+      .poll(async () =>
+        sidePane.locator(".timeline-pane").evaluate((el) => ({
+          atBottom: el.scrollTop + el.clientHeight >= el.scrollHeight - 40,
+          scrollable: el.scrollHeight > el.clientHeight,
+        })),
+      )
+      .toEqual({ atBottom: true, scrollable: true });
 
     // 8. Clicking "Sidebar" promotes the side tab to the left sidebar without archiving it.
     await sidePane.getByRole("button", { name: "Sidebar", exact: true }).click();
@@ -336,8 +345,12 @@ test("multiple side-chat tabs, independent drafts, background streaming, queued 
       text: "Streamed while tab 1 was in background!",
     } satisfies Extract<SessionDriverEvent, { type: "assistantDelta" }>);
 
-    // Tab 1 shows running indicator dot while Tab 2 is active.
+    // Tab 1 shows running indicator dot while Tab 2 is active, and rolls up onto Alpha thread's sidebar row!
     await expect(sidePane.locator(".side-chat-pane__tab").nth(0).locator(".side-chat-pane__tab-dot")).toBeVisible();
+    await expect(window.locator(`.sidebar [data-session-id="${mainSessionId}"]`)).toHaveAttribute(
+      "data-sidebar-indicator",
+      "running",
+    );
 
     // Switch to Tab 1 -> background streamed text is already there!
     await sidePane.locator(".side-chat-pane__tab-select").nth(0).click();
@@ -516,6 +529,16 @@ test("persisted side-pane tabs restore cleanly with zero errors after app restar
     const sp = w.getByTestId("side-chat-pane");
     await sp.getByRole("button", { name: "Fork current thread here" }).click();
     await expect(sp).toContainText("Reply parent");
+
+    // Type a draft in the side chat, switch to another thread (unmounting SideChatPane),
+    // switch back, and verify the draft is still there!
+    await sp.getByTestId("composer").fill("Unfinished side-chat thought");
+    await w.waitForTimeout(250);
+    await createNamedThread(w, "Other thread");
+    await expect(w.getByTestId("side-chat-pane")).toHaveCount(0);
+    await w.locator(`.sidebar [data-session-id="${mainSessionId}"]`).click();
+    await expect(sp).toBeVisible();
+    await expect(sp.getByTestId("composer")).toHaveValue("Unfinished side-chat thought");
   } finally {
     await r2.close();
   }
@@ -534,6 +557,7 @@ test("persisted side-pane tabs restore cleanly with zero errors after app restar
     const sp = w.getByTestId("side-chat-pane");
     await expect(sp).toBeVisible();
     await expect(sp).toContainText("Reply parent");
+    await expect(sp.getByTestId("composer")).toHaveValue("Unfinished side-chat thought");
     expect(errors).toEqual([]);
   } finally {
     await r3.close();

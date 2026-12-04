@@ -46,9 +46,22 @@ import type { WorkspaceFileLine } from "../conversation/workspace-file-line";
 import { useExtensionToolLabels } from "../extensions/extension-tool-labels";
 import { CloseIcon, PlusIcon } from "../../ui/icons";
 import { PaneResizeHandle } from "../../ui/pane-resize-handle";
-import { usePersistedPaneWidth } from "../../ui/use-persisted-pane-width";
 
 const SIDE_CHAT_WIDTH_RANGE = { min: 340, max: 1800 } as const;
+const SIDE_CHAT_RATIO_KEY = "pi-gui.side-chat-ratio";
+const SIDE_CHAT_RATIO_RANGE = { min: 20, max: 75 } as const;
+
+function readPersistedRatio(): number | undefined {
+  try {
+    const raw = window.localStorage.getItem(SIDE_CHAT_RATIO_KEY);
+    if (!raw) return undefined;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return undefined;
+    return Math.min(SIDE_CHAT_RATIO_RANGE.max, Math.max(SIDE_CHAT_RATIO_RANGE.min, parsed));
+  } catch {
+    return undefined;
+  }
+}
 
 interface SideChatPaneProps {
   readonly snapshot: DesktopAppState;
@@ -77,11 +90,30 @@ export function SideChatPane({
   onOpenWorkspaceFileLine,
 }: SideChatPaneProps) {
   const panelId = useId();
-  const [width, setWidth] = usePersistedPaneWidth(
-    "pi-gui.side-chat-width",
-    SIDE_CHAT_WIDTH_RANGE,
-  );
-  const reset = () => setWidth(undefined);
+  const paneRef = useRef<HTMLElement>(null);
+  const [ratio, setRatio] = useState<number | undefined>(() => readPersistedRatio());
+  const updateRatioFromPx = (pxWidth: number) => {
+    const containerWidth = paneRef.current?.parentElement?.clientWidth ?? 0;
+    if (containerWidth <= 0) return;
+    const pct = Math.min(
+      SIDE_CHAT_RATIO_RANGE.max,
+      Math.max(SIDE_CHAT_RATIO_RANGE.min, Math.round((pxWidth / containerWidth) * 1000) / 10),
+    );
+    setRatio(pct);
+    try {
+      window.localStorage.setItem(SIDE_CHAT_RATIO_KEY, String(pct));
+    } catch {
+      // Ignore storage errors in private/restricted contexts.
+    }
+  };
+  const reset = () => {
+    setRatio(undefined);
+    try {
+      window.localStorage.removeItem(SIDE_CHAT_RATIO_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
   const selectedSessionKey =
     selectedWorkspace && selectedSession
@@ -124,6 +156,11 @@ export function SideChatPane({
   >({});
   const [transcriptRetryNonce, setTranscriptRetryNonce] = useState(0);
   const [draftByKey, setDraftByKey] = useState<Readonly<Record<string, string>>>({});
+  const pendingDraftPersistRef = useRef<{
+    timer: number;
+    target: SidePaneTab;
+    draft: string;
+  } | null>(null);
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
   const timelinePaneRef = useRef<HTMLDivElement | null>(null);
@@ -221,6 +258,17 @@ export function SideChatPane({
     paneRef: timelinePaneRef,
   });
 
+  const lastJumpedTabRef = useRef<string>("");
+  useEffect(() => {
+    if (!activeTabKey || isTranscriptLoading || timelineRows.length === 0) {
+      if (!activeTabKey) lastJumpedTabRef.current = "";
+      return;
+    }
+    if (lastJumpedTabRef.current === activeTabKey) return;
+    lastJumpedTabRef.current = activeTabKey;
+    viewport.jumpToLatest();
+  }, [activeTabKey, isTranscriptLoading, timelineRows.length, viewport]);
+
   const threadSearch = useThreadSearch(
     timelinePaneRef,
     viewport.navigateToElement,
@@ -228,17 +276,54 @@ export function SideChatPane({
   );
   const annotations = useTranscriptAnnotations(activeTabKey);
 
-  const activeDraft = activeTabKey ? (draftByKey[activeTabKey] ?? "") : "";
+  const flushPendingDraftPersist = useCallback(() => {
+    const pending = pendingDraftPersistRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    pendingDraftPersistRef.current = null;
+    void api
+      .persistComposerDraft({ target: pending.target, draft: pending.draft })
+      .catch((error: unknown) => {
+        console.error("[renderer] persistComposerDraft(side-pane) failed", error);
+      });
+  }, [api]);
+
+  useEffect(() => flushPendingDraftPersist, [flushPendingDraftPersist]);
+
+  const activeDraft = activeTabKey
+    ? (draftByKey[activeTabKey] ?? snapshot.composerDraftsBySession[activeTabKey] ?? "")
+    : "";
   const setActiveDraft: Dispatch<SetStateAction<string>> = useCallback(
     (next) => {
-      if (!activeTabKey) return;
+      if (!activeTabKey || !activeTab) return;
+      let resolvedValue = "";
       setDraftByKey((current) => {
-        const prev = current[activeTabKey] ?? "";
-        const value = typeof next === "function" ? next(prev) : next;
-        return { ...current, [activeTabKey]: value };
+        const prev = current[activeTabKey] ?? snapshot.composerDraftsBySession[activeTabKey] ?? "";
+        resolvedValue = typeof next === "function" ? next(prev) : next;
+        return { ...current, [activeTabKey]: resolvedValue };
       });
+      if (pendingDraftPersistRef.current) {
+        const previous = pendingDraftPersistRef.current;
+        const previousKey = sidePaneTabKey(previous.target.workspaceId, previous.target.sessionId);
+        if (previousKey !== activeTabKey) {
+          flushPendingDraftPersist();
+        } else {
+          window.clearTimeout(previous.timer);
+          pendingDraftPersistRef.current = null;
+        }
+      }
+      const target = activeTab;
+      const timer = window.setTimeout(() => {
+        pendingDraftPersistRef.current = null;
+        void api
+          .persistComposerDraft({ target, draft: resolvedValue })
+          .catch((error: unknown) => {
+            console.error("[renderer] persistComposerDraft(side-pane) failed", error);
+          });
+      }, 150);
+      pendingDraftPersistRef.current = { timer, target, draft: resolvedValue };
     },
-    [activeTabKey],
+    [activeTabKey, activeTab, api, flushPendingDraftPersist, snapshot.composerDraftsBySession],
   );
 
   const activeAttachments = activeTabKey
@@ -348,7 +433,18 @@ export function SideChatPane({
     const key = activeTabKey;
     const target = activeTab;
     const deliverAs = isRunning ? (options.deliverAs ?? "followUp") : undefined;
+    if (pendingDraftPersistRef.current) {
+      const pendingKey = sidePaneTabKey(
+        pendingDraftPersistRef.current.target.workspaceId,
+        pendingDraftPersistRef.current.target.sessionId,
+      );
+      if (pendingKey === key) {
+        window.clearTimeout(pendingDraftPersistRef.current.timer);
+        pendingDraftPersistRef.current = null;
+      }
+    }
     setDraftByKey((current) => ({ ...current, [key]: "" }));
+    void api.persistComposerDraft({ target, draft: "" }).catch(() => undefined);
     void updateSnapshot(setSnapshot, () =>
       api.submitSessionMessage(target, text, deliverAs ? { deliverAs } : undefined),
     ).catch((error: unknown) => {
@@ -414,11 +510,12 @@ export function SideChatPane({
     void addDroppedOrPastedFiles(files);
   };
 
-  const paneStyle: (CSSProperties & { "--side-chat-width": string }) | undefined =
-    width === undefined ? undefined : { "--side-chat-width": `${width}px` };
+  const paneStyle: (CSSProperties & { "--side-chat-ratio": string }) | undefined =
+    ratio === undefined ? undefined : { "--side-chat-ratio": `${ratio}cqw` };
 
   return (
     <aside
+      ref={paneRef}
       id={panelId}
       className="side-chat-pane"
       data-testid="side-chat-pane"
@@ -437,7 +534,7 @@ export function SideChatPane({
             Math.max(SIDE_CHAT_WIDTH_RANGE.min, container.clientWidth - 280),
           ),
         })}
-        onResize={setWidth}
+        onResize={updateRatioFromPx}
         onReset={reset}
       />
 
