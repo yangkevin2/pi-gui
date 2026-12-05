@@ -44,7 +44,7 @@ import { useTimelineViewport } from "../conversation/hooks/use-timeline-viewport
 import { useTranscriptAnnotations } from "../conversation/annotations/use-transcript-annotations";
 import type { WorkspaceFileLine } from "../conversation/workspace-file-line";
 import { useExtensionToolLabels } from "../extensions/extension-tool-labels";
-import { CloseIcon, PlusIcon } from "../../ui/icons";
+import { CheckIcon, CloseIcon, CopyIcon, PlusIcon } from "../../ui/icons";
 import { PaneResizeHandle } from "../../ui/pane-resize-handle";
 
 const SIDE_CHAT_WIDTH_RANGE = { min: 340, max: 1800 } as const;
@@ -130,6 +130,9 @@ export function SideChatPane({
   }, [tabs, sidePane.activeTabKey]);
 
   const activeTabKey = activeTab ? sidePaneTabKey(activeTab.workspaceId, activeTab.sessionId) : "";
+  useEffect(() => {
+    setCopiedSideId(false);
+  }, [activeTabKey]);
 
   const sessionLookup = useMemo(() => {
     const map = new Map<string, { workspace: WorkspaceRecord; session: SessionRecord }>();
@@ -163,6 +166,7 @@ export function SideChatPane({
   } | null>(null);
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
+  const [copiedSideId, setCopiedSideId] = useState(false);
   const timelinePaneRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -636,6 +640,30 @@ export function SideChatPane({
         <div className="side-chat-pane__tabbar-actions">
           {activeTab ? (
             <>
+              <button
+                type="button"
+                className="topbar__thread-id side-chat-pane__thread-id"
+                data-testid="side-pane-thread-id"
+                title={
+                  copiedSideId
+                    ? "Copied thread ID"
+                    : `Copy side thread ID: ${activeTab.sessionId}`
+                }
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(activeTab.sessionId)
+                    .then(() => {
+                      setCopiedSideId(true);
+                      window.setTimeout(() => setCopiedSideId(false), 1500);
+                    })
+                    .catch((error: unknown) => {
+                      console.error("[renderer] copy side sessionId failed", error);
+                    });
+                }}
+              >
+                <span>{activeTab.sessionId.slice(0, 8)}</span>
+                {copiedSideId ? <CheckIcon /> : <CopyIcon />}
+              </button>
               <button
                 type="button"
                 className="side-chat-pane__focus-main"

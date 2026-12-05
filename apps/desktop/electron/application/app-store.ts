@@ -749,7 +749,8 @@ export class DesktopAppStore {
 
   async openForkedSessionInSidePane(parentRef: SessionRef, childRef: SessionRef): Promise<void> {
     await this.ensureSessionSubscription(childRef);
-    const ownerKey = sidePaneTabKey(parentRef.workspaceId, parentRef.sessionId);
+    const ownerKey =
+      this.currentSidePaneOwnerKey() ?? sidePaneTabKey(parentRef.workspaceId, parentRef.sessionId);
     const key = sidePaneTabKey(childRef.workspaceId, childRef.sessionId);
     await this.updateSidePaneForOwner(ownerKey, (pane) => {
       const exists = pane.tabs.some(

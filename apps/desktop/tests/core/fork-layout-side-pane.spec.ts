@@ -77,7 +77,16 @@ test("categories, nested forks, geometry, live streaming, and per-thread side-ch
     await window.getByTestId("toggle-side-chats").click();
     const sidePane = window.getByTestId("side-chat-pane");
     await expect(sidePane).toBeVisible();
+    await expect(window.getByTestId("topbar-thread-id")).toHaveText(mainSessionId.slice(0, 8));
     await sidePane.getByRole("button", { name: "Fork current thread here" }).click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
+    await expect(sidePane.getByTestId("side-pane-thread-id")).toBeVisible();
+
+    // Clicking the per-message Fork button inside the side chat opens a new tab in the SAME side pane.
+    await sidePane.getByRole("button", { name: "Fork" }).last().click();
+    await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(2);
+    // Close the extra fork tab so the rest of the test checks the 1-tab flow cleanly.
+    await sidePane.locator(".side-chat-pane__tab").nth(1).locator(".side-chat-pane__tab-close").click();
     await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
 
     // Wait for the last turn to be rendered in the side pane.

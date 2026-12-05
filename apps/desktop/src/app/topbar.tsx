@@ -1,11 +1,12 @@
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import type { AppView, WorkspaceRecord, WorktreeRecord } from "../../contracts/desktop-state";
 import { getSidePanelToggleShortcutLabel, type PiDesktopApi } from "../../contracts/ipc";
-import { SidePanelIcon } from "../ui/icons";
+import { CheckIcon, CopyIcon, SidePanelIcon } from "../ui/icons";
 
 interface TopbarProps {
   readonly activeView: AppView;
   readonly sessionTitle?: string;
+  readonly sessionId?: string;
   readonly children?: ReactNode;
   readonly rootWorkspace: WorkspaceRecord | undefined;
   readonly selectedWorkspace: WorkspaceRecord | undefined;
@@ -21,6 +22,7 @@ interface TopbarProps {
 export function Topbar({
   activeView,
   sessionTitle,
+  sessionId,
   children,
   rootWorkspace,
   selectedWorkspace,
@@ -31,9 +33,28 @@ export function Topbar({
   editorControl,
   onTogglePanel,
 }: TopbarProps) {
+  const [copiedId, setCopiedId] = useState(false);
+  useEffect(() => {
+    setCopiedId(false);
+  }, [sessionId]);
+
+  const handleCopySessionId = () => {
+    if (!sessionId) return;
+    void navigator.clipboard
+      .writeText(sessionId)
+      .then(() => {
+        setCopiedId(true);
+        window.setTimeout(() => setCopiedId(false), 1500);
+      })
+      .catch((error: unknown) => {
+        console.error("[renderer] copy sessionId failed", error);
+      });
+  };
+
   const handleDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     const target = event.target;
-    if (!(target instanceof HTMLElement) || target.closest(".topbar__actions")) return;
+    if (!(target instanceof HTMLElement) || target.closest(".topbar__actions, .topbar__thread-id"))
+      return;
     void api.toggleWindowMaximize().catch((error: unknown) => {
       console.error("[renderer] toggleWindowMaximize failed", error);
     });
@@ -58,6 +79,18 @@ export function Topbar({
             <h1 className="chat-header__title" title={sessionTitle}>
               {sessionTitle}
             </h1>
+            {sessionId ? (
+              <button
+                type="button"
+                className="topbar__thread-id"
+                data-testid="topbar-thread-id"
+                title={copiedId ? "Copied thread ID" : `Copy thread ID: ${sessionId}`}
+                onClick={handleCopySessionId}
+              >
+                <span>{sessionId.slice(0, 8)}</span>
+                {copiedId ? <CheckIcon /> : <CopyIcon />}
+              </button>
+            ) : null}
           </>
         ) : activeView === "threads" && checkoutLabel ? (
           <>

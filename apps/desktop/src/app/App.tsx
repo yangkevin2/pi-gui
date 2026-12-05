@@ -1090,6 +1090,9 @@ export default function App() {
           sessionTitle={
             snapshot.activeView === "threads" && selectedSession ? displayedSessionTitle : undefined
           }
+          sessionId={
+            snapshot.activeView === "threads" && selectedSession ? selectedSession.id : undefined
+          }
         >
           {snapshot.activeView === "threads" && selectedWorkspace && selectedSession ? (
             <ChatHeaderActions

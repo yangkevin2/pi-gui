@@ -46,6 +46,36 @@
   white-space: nowrap;
 }
 
+.topbar__thread-id {
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  background: var(--overlay-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.topbar__thread-id:hover {
+  background: var(--overlay-hover);
+  color: var(--text-strong);
+  border-color: var(--border-heavy);
+}
+
+.topbar__thread-id svg {
+  width: 11px;
+  height: 11px;
+  opacity: 0.75;
+}
+
 .topbar__separator {
   color: var(--muted-soft);
 }
