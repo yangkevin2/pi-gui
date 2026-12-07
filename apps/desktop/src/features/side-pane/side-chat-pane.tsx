@@ -584,7 +584,13 @@ export function SideChatPane({
                 <button
                   type="button"
                   className="side-chat-pane__tab-select"
-                  title={title}
+                  onMouseEnter={(event) => {
+                    const titleEl = event.currentTarget.querySelector<HTMLElement>(
+                      ".side-chat-pane__tab-title",
+                    );
+                    event.currentTarget.title =
+                      titleEl && titleEl.scrollWidth > titleEl.clientWidth ? title : "";
+                  }}
                   onClick={() => {
                     void updateSnapshot(setSnapshot, () => api.activateSidePaneTab(tab)).catch(
                       (error: unknown) => {

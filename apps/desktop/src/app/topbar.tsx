@@ -76,7 +76,13 @@ export function Topbar({
         {sessionTitle ? (
           <>
             <span className="topbar__separator">/</span>
-            <h1 className="chat-header__title" title={sessionTitle}>
+            <h1
+              className="chat-header__title"
+              onMouseEnter={(event) => {
+                const el = event.currentTarget;
+                el.title = el.scrollWidth > el.clientWidth ? sessionTitle : "";
+              }}
+            >
               {sessionTitle}
             </h1>
             {sessionId ? (

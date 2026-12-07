@@ -2061,7 +2061,15 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
             </span>
             <span className="session-row__body">
               <span className="session-row__title-line">
-                <span className="session-row__title">{thread.session.title}</span>
+                <span
+                  className="session-row__title"
+                  onMouseEnter={(event) => {
+                    const el = event.currentTarget;
+                    el.title = el.scrollWidth > el.clientWidth ? thread.session.title : "";
+                  }}
+                >
+                  {thread.session.title}
+                </span>
               </span>
               {showContext ? (
                 <span className="session-row__context">{thread.contextLabel}</span>

@@ -126,6 +126,7 @@
 }
 
 .chat-header__title {
+  -webkit-app-region: no-drag;
   margin: 0;
   min-width: 0;
   overflow: hidden;
