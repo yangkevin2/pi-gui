@@ -811,6 +811,24 @@ export default function App() {
     });
   };
 
+  const handleForkMessageToSideChat = (messageIndex: number) => {
+    if (!api || !selectedWorkspace || !selectedSession) return;
+    const rootWorkspaceId = selectedWorkspace.rootWorkspaceId ?? selectedWorkspace.id;
+    void updateSnapshot(setSnapshot, () =>
+      api.forkThread({
+        sourceWorkspaceId: selectedWorkspace.id,
+        sourceSessionId: selectedSession.id,
+        rootWorkspaceId,
+        environment: "local",
+        sourceMessageIndex: messageIndex,
+        position: "after",
+        openInSidePane: true,
+      }),
+    ).catch((error: unknown) => {
+      console.error("[renderer] forkThread(side-chat-from-message) failed", error);
+    });
+  };
+
   const handleSetSessionThinking = (level: string) => {
     if (!selectedWorkspace || !selectedSession) {
       return;
@@ -1239,6 +1257,7 @@ export default function App() {
                     extensionToolLabels={extensionToolLabels}
                     workspacePath={selectedWorkspace.path}
                     onForkFromMessage={openForkModal}
+                    onForkToSideChat={handleForkMessageToSideChat}
                     scheduledOrigins={scheduledOrigins}
                     annotations={transcriptAnnotations}
                     platform={api?.platform ?? "linux"}

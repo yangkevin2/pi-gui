@@ -162,11 +162,31 @@
 
 /* In flow, so a revealed action never covers the row below it. The negative inset lines the
    first icon up with the message text. */
-.timeline-item__actions {
+.timeline-item__footer {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 6px 0 0 -8px;
+  margin: 6px 0 0;
+}
+
+.timeline-item__timestamp {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.timeline-item__timestamp--user {
+  display: block;
+  margin-top: 4px;
+  text-align: right;
+}
+
+.timeline-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   opacity: 0;
   transform: translateY(-2px);
   transition:

@@ -69,16 +69,17 @@ test("categories, nested forks, geometry, live streaming, and per-thread side-ch
   try {
     const window = await secondRun.firstWindow();
 
-    // 2. Category survived restart.
+    // 2. Category survived restart, and main-thread messages show local timestamps.
     await expect(window.getByTestId("category-section")).toContainText("Waiting");
     await expect(window.getByTestId("category-section")).toContainText("Main task");
+    await expect(window.getByTestId("message-timestamp").last()).toBeVisible();
 
-    // 3. Open the right-hand side-chat split pane and fork the current thread into a side tab.
-    await window.getByTestId("toggle-side-chats").click();
+    // 3. Click the one-click "Side chat" button directly on the last main-thread message
+    //    (no popup dialog!) to open a forked side-chat tab.
+    await expect(window.getByTestId("topbar-thread-id")).toHaveText(mainSessionId.slice(0, 8));
+    await window.getByTestId("side-chat-from-message").last().click();
     const sidePane = window.getByTestId("side-chat-pane");
     await expect(sidePane).toBeVisible();
-    await expect(window.getByTestId("topbar-thread-id")).toHaveText(mainSessionId.slice(0, 8));
-    await sidePane.getByRole("button", { name: "Fork current thread here" }).click();
     await expect(sidePane.locator(".side-chat-pane__tab")).toHaveCount(1);
     await expect(sidePane.getByTestId("side-pane-thread-id")).toBeVisible();
 
@@ -570,5 +571,47 @@ test("persisted side-pane tabs restore cleanly with zero errors after app restar
     expect(errors).toEqual([]);
   } finally {
     await r3.close();
+  }
+});
+
+test("dragging a thread onto another thread in the sidebar nests it, and dragging onto the workspace header unnests it", async () => {
+  test.setTimeout(30_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("drag-nest-ws");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const window = await harness.firstWindow();
+    await window.getByRole("button", { name: "Customize Sidebar" }).click();
+    await window.getByRole("menuitem", { name: "Grouping" }).click();
+    await window.getByRole("menuitemradio", { name: "Workspace" }).click();
+    await createNamedThread(window, "Parent target");
+    const s1 = await getDesktopState(window);
+    const parentId = s1.selectedSessionId;
+
+    await createNamedThread(window, "Child to drag");
+    const s2 = await getDesktopState(window);
+    const childId = s2.selectedSessionId;
+
+    const childRow = window.locator(`.sidebar [data-session-id="${childId}"]`);
+    const parentRow = window.locator(`.sidebar [data-session-id="${parentId}"]`);
+    await childRow.dragTo(parentRow);
+
+    await expect(parentRow.locator(".session-row__child-count")).toHaveText("1");
+    await expect(
+      window.locator(`.sidebar [data-session-id="${childId}"]`),
+    ).toHaveAttribute("data-parent-thread", `${s1.selectedWorkspaceId}:${parentId}`);
+
+    // Drag the nested child onto the workspace header to unnest it back to top-level.
+    const wsHeader = window.locator(".sidebar .workspace-row").first();
+    await childRow.dragTo(wsHeader);
+    await expect(parentRow.locator(".session-row__child-count")).toHaveCount(0);
+    await expect(
+      window.locator(`.sidebar [data-session-id="${childId}"]`),
+    ).not.toHaveAttribute("data-parent-thread", /.+/);
+  } finally {
+    await harness.close();
   }
 });

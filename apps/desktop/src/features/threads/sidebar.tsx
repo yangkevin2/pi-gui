@@ -137,6 +137,14 @@ const ThreadListContext = createContext<
       readonly props: SidebarProps;
       readonly collapsed: ReadonlySet<string>;
       readonly toggle: (key: string) => void;
+      readonly draggedThreadKey: string | null;
+      readonly dropTargetKey: string | null;
+      readonly startThreadDrag: (target: { workspaceId: string; sessionId: string }) => void;
+      readonly endThreadDrag: () => void;
+      readonly setDropTargetKey: (key: string | null) => void;
+      readonly dropThreadOntoParent: (parent: { workspaceId: string; sessionId: string }) => void;
+      readonly dropThreadToUnnest: () => void;
+      readonly dropThreadOntoCategory: (categoryId: string) => void;
     }
   | undefined
 >(undefined);
@@ -180,6 +188,11 @@ export function Sidebar(props: SidebarProps) {
   const [newCategoryName, setNewCategoryName] = useState("");
   const [renamingCategoryId, setRenamingCategoryId] = useState<string | null>(null);
   const [renameCategoryDraft, setRenameCategoryDraft] = useState("");
+  const [draggedThread, setDraggedThread] = useState<{
+    workspaceId: string;
+    sessionId: string;
+  } | null>(null);
+  const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [expandedHistory, setExpandedHistory] = useState<ReadonlySet<string>>(() => new Set());
   const [collapsedThreads, setCollapsedThreads] = useState<ReadonlySet<string>>(() => new Set());
   const toggleThread = (key: string) =>
@@ -599,6 +612,59 @@ export function Sidebar(props: SidebarProps) {
                 props,
                 collapsed: collapsedThreads,
                 toggle: toggleThread,
+                draggedThreadKey: draggedThread
+                  ? `${draggedThread.workspaceId}:${draggedThread.sessionId}`
+                  : null,
+                dropTargetKey,
+                startThreadDrag: (target) => {
+                  setDraggedThread(target);
+                  setDropTargetKey(null);
+                },
+                endThreadDrag: () => {
+                  setDraggedThread(null);
+                  setDropTargetKey(null);
+                },
+                setDropTargetKey,
+                dropThreadOntoParent: (parent) => {
+                  const child = draggedThread;
+                  setDraggedThread(null);
+                  setDropTargetKey(null);
+                  if (!child) return;
+                  if (
+                    child.workspaceId === parent.workspaceId &&
+                    child.sessionId === parent.sessionId
+                  ) {
+                    return;
+                  }
+                  void updateSnapshot(setSnapshot, () => api.setThreadParent(child, parent)).catch(
+                    (error: unknown) => {
+                      console.error("[renderer] setThreadParent failed", error);
+                    },
+                  );
+                },
+                dropThreadToUnnest: () => {
+                  const child = draggedThread;
+                  setDraggedThread(null);
+                  setDropTargetKey(null);
+                  if (!child) return;
+                  void updateSnapshot(setSnapshot, () => api.setThreadParent(child, null)).catch(
+                    (error: unknown) => {
+                      console.error("[renderer] setThreadParent(null) failed", error);
+                    },
+                  );
+                },
+                dropThreadOntoCategory: (categoryId) => {
+                  const child = draggedThread;
+                  setDraggedThread(null);
+                  setDropTargetKey(null);
+                  if (!child) return;
+                  void updateSnapshot(setSnapshot, async () => {
+                    await api.setThreadParent(child, null);
+                    return api.assignThreadCategory(child, categoryId);
+                  }).catch((error: unknown) => {
+                    console.error("[renderer] dropThreadOntoCategory failed", error);
+                  });
+                },
               }}
             >
               <div className="workspace-list" data-testid="workspace-list">
@@ -664,7 +730,33 @@ export function Sidebar(props: SidebarProps) {
                           className="workspace-group category-group"
                           data-category-id={group.category.id}
                         >
-                          <div className="workspace-row category-row">
+                          <div
+                            className={`workspace-row category-row${dropTargetKey === `category:${group.category.id}` ? " session-row--drop-target" : ""}`}
+                            onDragOver={(event) => {
+                              if (!draggedThread) return;
+                              event.preventDefault();
+                              event.dataTransfer.dropEffect = "move";
+                              setDropTargetKey(`category:${group.category.id}`);
+                            }}
+                            onDragLeave={() => {
+                              if (dropTargetKey === `category:${group.category.id}`) {
+                                setDropTargetKey(null);
+                              }
+                            }}
+                            onDrop={(event) => {
+                              if (!draggedThread) return;
+                              event.preventDefault();
+                              const child = draggedThread;
+                              setDraggedThread(null);
+                              setDropTargetKey(null);
+                              void updateSnapshot(setSnapshot, async () => {
+                                await api.setThreadParent(child, null);
+                                return api.assignThreadCategory(child, group.category.id);
+                              }).catch((error: unknown) => {
+                                console.error("[renderer] dropThreadOntoCategory failed", error);
+                              });
+                            }}
+                          >
                             <button
                               className="workspace-row__select"
                               type="button"
@@ -1034,10 +1126,29 @@ function WorkspaceFolderContent(
   const workspaceActive =
     workspace.id === selectedWorkspace?.id || workspace.id === selectedWorkspace?.rootWorkspaceId;
   const linkedWorktree = linkedWorktreeByWorkspaceId.get(workspace.id);
+  const tree = useContext(ThreadListContext);
+  const wsDropKey = `workspace:${workspace.id}`;
+  const isWsDropTarget = Boolean(tree?.draggedThreadKey && tree.dropTargetKey === wsDropKey);
 
   return (
     <>
-      <div className={`workspace-row ${workspaceActive ? "workspace-row--active" : ""}`}>
+      <div
+        className={`workspace-row ${workspaceActive ? "workspace-row--active" : ""}${isWsDropTarget ? " session-row--drop-target" : ""}`}
+        onDragOver={(event) => {
+          if (!tree?.draggedThreadKey) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          if (tree.dropTargetKey !== wsDropKey) tree.setDropTargetKey(wsDropKey);
+        }}
+        onDragLeave={() => {
+          if (tree?.dropTargetKey === wsDropKey) tree.setDropTargetKey(null);
+        }}
+        onDrop={(event) => {
+          if (!tree?.draggedThreadKey) return;
+          event.preventDefault();
+          tree.dropThreadToUnnest();
+        }}
+      >
         <button
           className={`workspace-row__select ${dragHandleProps ? "workspace-row__select--draggable" : ""}`}
           onClick={() => {
@@ -1835,12 +1946,16 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
       !overlay &&
       threadMenu?.openMenu?.surface === "sidebar" &&
       threadMenu.openMenu.sessionId === thread.session.id;
+    const isDropTarget =
+      !overlay && !archived && tree?.dropTargetKey === threadKey && tree.draggedThreadKey !== threadKey;
+    const canDragNest = !overlay && !archived && !pinned && Boolean(tree);
     const classes = [
       "session-row",
       children.length > 0 && !overlay ? "session-row--parent" : "",
       active ? "session-row--active" : "",
       pinned ? "session-row--pinned" : "",
       dragging ? "session-row--dragging" : "",
+      isDropTarget ? "session-row--drop-target" : "",
       overlay ? "session-row--overlay" : "",
       shortcutBadge ? "session-row--shortcut" : "",
     ]
@@ -1852,6 +1967,7 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
           ref={ref}
           style={style}
           className={classes}
+          draggable={canDragNest}
           data-sidebar-indicator={indicatorVariant}
           data-session-pinned={pinned ? "true" : "false"}
           data-session-id={thread.session.id}
@@ -1860,6 +1976,44 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
           aria-keyshortcuts={
             shortcutBadge ? `${IS_MAC ? "Meta" : "Control"}+${shortcutBadge.slot}` : undefined
           }
+          onDragStart={(event) => {
+            if (!canDragNest || !tree) return;
+            event.stopPropagation();
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", threadKey);
+            tree.startThreadDrag({
+              workspaceId: thread.workspaceId,
+              sessionId: thread.session.id,
+            });
+          }}
+          onDragEnd={() => {
+            tree?.endThreadDrag();
+          }}
+          onDragOver={(event) => {
+            if (!tree?.draggedThreadKey || archived || overlay) return;
+            if (tree.draggedThreadKey === threadKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.dataTransfer.dropEffect = "move";
+            if (tree.dropTargetKey !== threadKey) {
+              tree.setDropTargetKey(threadKey);
+            }
+          }}
+          onDragLeave={() => {
+            if (tree?.dropTargetKey === threadKey) {
+              tree.setDropTargetKey(null);
+            }
+          }}
+          onDrop={(event) => {
+            if (!tree?.draggedThreadKey || archived || overlay) return;
+            if (tree.draggedThreadKey === threadKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            tree.dropThreadOntoParent({
+              workspaceId: thread.workspaceId,
+              sessionId: thread.session.id,
+            });
+          }}
           onClick={() => {
             if (!dragging) onSelect();
           }}

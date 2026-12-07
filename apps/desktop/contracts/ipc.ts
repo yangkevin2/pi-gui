@@ -137,6 +137,7 @@ export const desktopIpc = {
   deleteThreadCategory: "pi-gui:delete-thread-category",
   setThreadCategoryCollapsed: "pi-gui:set-thread-category-collapsed",
   assignThreadCategory: "pi-gui:assign-thread-category",
+  setThreadParent: "pi-gui:set-thread-parent",
   openThreadInSidePane: "pi-gui:open-thread-in-side-pane",
   activateSidePaneTab: "pi-gui:activate-side-pane-tab",
   closeSidePaneTab: "pi-gui:close-side-pane-tab",
@@ -785,6 +786,10 @@ export interface PiDesktopApi {
   assignThreadCategory(
     target: WorkspaceSessionTarget,
     categoryId: string | null,
+  ): Promise<DesktopAppState>;
+  setThreadParent(
+    child: WorkspaceSessionTarget,
+    parent: WorkspaceSessionTarget | null,
   ): Promise<DesktopAppState>;
   openThreadInSidePane(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   activateSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState>;

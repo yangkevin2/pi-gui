@@ -36,10 +36,41 @@ import {
   DiffIcon,
   FileIcon,
   ForkIcon,
+  SidePanelIcon,
   SparkIcon,
   TerminalIcon,
 } from "../../ui/icons";
 import { extensionToLanguage } from "../../ui/syntax-highlight";
+
+function formatMessageTimestamp(iso: string | undefined): { label: string; full: string } | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const label = sameDay
+    ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : date.toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      });
+  const full = date.toLocaleString([], {
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  });
+  return { label, full };
+}
 
 export function TimelineItem({
   item,
@@ -48,6 +79,7 @@ export function TimelineItem({
   onViewFileInDiff,
   sourceMessageIndex,
   onForkFromMessage,
+  onForkToSideChat,
   onOpenTurnChange,
   scheduledOrigin,
   workspacePath,
@@ -62,6 +94,7 @@ export function TimelineItem({
   readonly onViewFileInDiff?: (path: string) => void;
   readonly sourceMessageIndex?: number;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
+  readonly onForkToSideChat?: (messageIndex: number) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
   readonly scheduledOrigin?: ScheduledTaskOrigin;
   readonly workspacePath?: string;
@@ -83,6 +116,7 @@ export function TimelineItem({
           item={item}
           sourceMessageIndex={sourceMessageIndex}
           onForkFromMessage={onForkFromMessage}
+          onForkToSideChat={onForkToSideChat}
           onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
           scheduledOrigin={scheduledOrigin}
           workspacePath={workspacePath}
@@ -131,6 +165,7 @@ function TimelineMessage({
   item,
   sourceMessageIndex,
   onForkFromMessage,
+  onForkToSideChat,
   scheduledOrigin,
   workspacePath,
   onOpenWorkspaceFileLine,
@@ -140,6 +175,7 @@ function TimelineMessage({
   readonly item: SessionTranscriptMessage;
   readonly sourceMessageIndex?: number;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
+  readonly onForkToSideChat?: (messageIndex: number) => void;
   readonly scheduledOrigin?: ScheduledTaskOrigin;
   readonly workspacePath?: string;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
@@ -209,6 +245,18 @@ function TimelineMessage({
             {annotated ? <SentAnnotations annotations={annotated.annotations} /> : null}
             {annotated && !body.trim() ? null : <MessageMarkdown annotationRoot text={body} />}
           </div>
+          {(() => {
+            const ts = formatMessageTimestamp(item.createdAt);
+            return ts ? (
+              <time
+                className="timeline-item__timestamp timeline-item__timestamp--user"
+                dateTime={item.createdAt}
+                title={ts.full}
+              >
+                {ts.label}
+              </time>
+            ) : null;
+          })()}
         </div>
         {markers}
       </article>
@@ -229,6 +277,7 @@ function TimelineMessage({
   // The row stays while a run streams (Fork is disabled then), so the transcript never
   // shifts by the row's height when a run starts or ends.
   const forkable = sourceMessageIndex !== undefined;
+  const timestamp = formatMessageTimestamp(item.createdAt);
   return (
     <article className="timeline-item timeline-item--assistant" ref={articleRef}>
       <MessageMarkdown
@@ -237,24 +286,51 @@ function TimelineMessage({
         text={item.text}
         workspacePath={workspacePath}
       />
-      {forkable ? (
-        <div className="timeline-item__actions">
-          <button
-            type="button"
-            className="timeline-item__action"
-            title={
-              onForkFromMessage
-                ? "Fork conversation from this point"
-                : "Fork is available when the run finishes"
-            }
-            aria-label="Fork conversation from this point"
-            data-testid="fork-from-message"
-            disabled={!onForkFromMessage}
-            onClick={() => onForkFromMessage?.(sourceMessageIndex, item.text)}
-          >
-            <ForkIcon />
-            <span className="timeline-item__action-label">Fork</span>
-          </button>
+      {forkable || timestamp ? (
+        <div className="timeline-item__footer">
+          {timestamp ? (
+            <time
+              className="timeline-item__timestamp"
+              dateTime={item.createdAt}
+              title={timestamp.full}
+              data-testid="message-timestamp"
+            >
+              {timestamp.label}
+            </time>
+          ) : null}
+          {forkable ? (
+            <div className="timeline-item__actions">
+              <button
+                type="button"
+                className="timeline-item__action"
+                title={
+                  onForkFromMessage
+                    ? "Fork conversation from this point"
+                    : "Fork is available when the run finishes"
+                }
+                aria-label="Fork conversation from this point"
+                data-testid="fork-from-message"
+                disabled={!onForkFromMessage}
+                onClick={() => onForkFromMessage?.(sourceMessageIndex, item.text)}
+              >
+                <ForkIcon />
+                <span className="timeline-item__action-label">Fork</span>
+              </button>
+              {onForkToSideChat ? (
+                <button
+                  type="button"
+                  className="timeline-item__action"
+                  title="Open a side chat from this point in the same worktree"
+                  aria-label="Open side chat from this point"
+                  data-testid="side-chat-from-message"
+                  onClick={() => onForkToSideChat(sourceMessageIndex)}
+                >
+                  <SidePanelIcon />
+                  <span className="timeline-item__action-label">Side chat</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
       {markers}

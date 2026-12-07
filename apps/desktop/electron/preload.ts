@@ -272,6 +272,11 @@ contextBridge.exposeInMainWorld("piApp", {
       target,
       categoryId,
     ) as Promise<DesktopAppState>,
+  setThreadParent: (
+    child: WorkspaceSessionTarget,
+    parent: WorkspaceSessionTarget | null,
+  ) =>
+    ipcRenderer.invoke(desktopIpc.setThreadParent, child, parent) as Promise<DesktopAppState>,
   openThreadInSidePane: (target: WorkspaceSessionTarget) =>
     ipcRenderer.invoke(desktopIpc.openThreadInSidePane, target) as Promise<DesktopAppState>,
   activateSidePaneTab: (target: WorkspaceSessionTarget) =>

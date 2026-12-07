@@ -48,6 +48,7 @@ interface ConversationTimelineProps {
   readonly onViewFileInDiff?: (path: string) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
+  readonly onForkToSideChat?: (messageIndex: number) => void;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
   readonly onExtensionAction?: RunExtensionAction;
   readonly extensionToolLabels: ExtensionToolLabels;
@@ -68,6 +69,7 @@ export function ConversationTimeline({
   onViewFileInDiff,
   onOpenTurnChange,
   onForkFromMessage,
+  onForkToSideChat,
   onOpenWorkspaceFileLine,
   onExtensionAction,
   extensionToolLabels,
@@ -179,6 +181,7 @@ export function ConversationTimeline({
                     onOpenTurnChange={onOpenTurnChange}
                     sourceMessageIndex={renderedMessageIndexById.get(item.id)}
                     onForkFromMessage={onForkFromMessage}
+                    onForkToSideChat={onForkToSideChat}
                     onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
                     onExtensionAction={onExtensionAction}
                     workspacePath={workspacePath}
@@ -290,6 +293,7 @@ interface MeasuredTimelineItemProps {
   readonly onOpenTurnChange?: OpenTurnChange;
   readonly sourceMessageIndex?: number;
   readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
+  readonly onForkToSideChat?: (messageIndex: number) => void;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
   readonly onExtensionAction?: RunExtensionAction;
   readonly scheduledOrigin?: ScheduledTaskOrigin;
@@ -311,6 +315,7 @@ function MeasuredTimelineItemBase({
   onOpenTurnChange,
   sourceMessageIndex,
   onForkFromMessage,
+  onForkToSideChat,
   onOpenWorkspaceFileLine,
   onExtensionAction,
   scheduledOrigin,
@@ -359,6 +364,7 @@ function MeasuredTimelineItemBase({
           onOpenTurnChange={onOpenTurnChange}
           sourceMessageIndex={sourceMessageIndex}
           onForkFromMessage={onForkFromMessage}
+          onForkToSideChat={onForkToSideChat}
           onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
           onExtensionAction={onExtensionAction}
           scheduledOrigin={scheduledOrigin}

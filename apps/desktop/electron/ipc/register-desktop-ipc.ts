@@ -130,6 +130,7 @@ type ConversationOwner = Pick<
   | "deleteThreadCategory"
   | "setThreadCategoryCollapsed"
   | "assignThreadCategory"
+  | "setThreadParent"
   | "openThreadInSidePane"
   | "activateSidePaneTab"
   | "closeSidePaneTab"
@@ -455,6 +456,14 @@ export function registerDesktopIpc({
       const categoryId =
         rawCategoryId === null ? null : expectNonEmptyString(rawCategoryId, "categoryId");
       return run(event, () => owners.conversation.assignThreadCategory(target, categoryId));
+    },
+  );
+  ipcMain.handle(
+    desktopIpc.setThreadParent,
+    (event, rawChild: unknown, rawParent: unknown) => {
+      const child = expectSessionTarget(rawChild, "child");
+      const parent = rawParent === null ? null : expectSessionTarget(rawParent, "parent");
+      return run(event, () => owners.conversation.setThreadParent(child, parent));
     },
   );
   ipcMain.handle(desktopIpc.openThreadInSidePane, (event, rawTarget: unknown) =>

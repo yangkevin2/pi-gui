@@ -1107,3 +1107,10 @@
   background: var(--overlay-active);
   font-variant-numeric: tabular-nums;
 }
+
+.session-row--drop-target {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--accent-tint-bg) !important;
+  border-radius: var(--radius-md, 6px);
+}

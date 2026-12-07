@@ -8,6 +8,7 @@ import {
   nativeTheme,
   net,
   protocol,
+  screen,
   shell,
   type MenuItemConstructorOptions,
   type MessageBoxOptions,
@@ -20,6 +21,7 @@ import type {
   ExtensionContext,
   ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
+import { readFileSync, writeFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -469,12 +471,75 @@ function refreshWindowBackgrounds(): void {
   }
 }
 
+interface PersistedWindowBounds {
+  readonly width: number;
+  readonly height: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly maximized?: boolean;
+}
+
+const DEFAULT_WINDOW_BOUNDS: PersistedWindowBounds = { width: 1480, height: 980 };
+
+function windowBoundsFilePath(): string {
+  return path.join(app.getPath("userData"), "window-bounds.json");
+}
+
+function readSavedWindowBounds(): PersistedWindowBounds {
+  try {
+    const raw = JSON.parse(readFileSync(windowBoundsFilePath(), "utf8")) as Record<string, unknown>;
+    const width =
+      typeof raw.width === "number" && Number.isFinite(raw.width) && raw.width >= 560
+        ? Math.round(raw.width)
+        : DEFAULT_WINDOW_BOUNDS.width;
+    const height =
+      typeof raw.height === "number" && Number.isFinite(raw.height) && raw.height >= 600
+        ? Math.round(raw.height)
+        : DEFAULT_WINDOW_BOUNDS.height;
+    const x = typeof raw.x === "number" && Number.isFinite(raw.x) ? Math.round(raw.x) : undefined;
+    const y = typeof raw.y === "number" && Number.isFinite(raw.y) ? Math.round(raw.y) : undefined;
+    const maximized = raw.maximized === true;
+    if (x !== undefined && y !== undefined) {
+      const workArea = screen.getDisplayMatching({ x, y, width, height }).workArea;
+      const visibleX = x < workArea.x + workArea.width - 80 && x + width > workArea.x + 80;
+      const visibleY = y < workArea.y + workArea.height - 60 && y + height > workArea.y + 40;
+      if (visibleX && visibleY) {
+        return { width, height, x, y, maximized };
+      }
+    }
+    return { width, height, maximized };
+  } catch {
+    return DEFAULT_WINDOW_BOUNDS;
+  }
+}
+
+function writeSavedWindowBounds(window: BrowserWindow): void {
+  if (window.isDestroyed()) return;
+  try {
+    const normal = window.getNormalBounds();
+    const payload: PersistedWindowBounds = {
+      width: Math.max(560, Math.round(normal.width)),
+      height: Math.max(600, Math.round(normal.height)),
+      x: Math.round(normal.x),
+      y: Math.round(normal.y),
+      maximized: window.isMaximized(),
+    };
+    writeFileSync(windowBoundsFilePath(), `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  } catch {
+    // Best-effort persistence; ignore read-only or transient FS errors.
+  }
+}
+
 function createWindow(): BrowserWindow {
   const backgroundTestMode = windowTestMode === "background";
   const enableTransparency = store ? store.snapshot().enableTransparency : false;
+  const savedBounds = backgroundTestMode ? DEFAULT_WINDOW_BOUNDS : readSavedWindowBounds();
   const window = new BrowserWindow({
-    width: 1480,
-    height: 980,
+    width: savedBounds.width,
+    height: savedBounds.height,
+    ...(savedBounds.x !== undefined && savedBounds.y !== undefined
+      ? { x: savedBounds.x, y: savedBounds.y }
+      : {}),
     minWidth: 560,
     minHeight: 600,
     transparent: enableTransparency,
@@ -524,6 +589,33 @@ function createWindow(): BrowserWindow {
     event.preventDefault();
     openExternalWebUrl(url);
   });
+
+  if (!backgroundTestMode) {
+    let boundsSaveTimer: NodeJS.Timeout | undefined;
+    const scheduleBoundsSave = () => {
+      if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = setTimeout(() => {
+        boundsSaveTimer = undefined;
+        writeSavedWindowBounds(window);
+      }, 250);
+    };
+    window.on("resize", scheduleBoundsSave);
+    window.on("move", scheduleBoundsSave);
+    window.on("maximize", scheduleBoundsSave);
+    window.on("unmaximize", scheduleBoundsSave);
+    if (savedBounds.maximized) {
+      window.once("ready-to-show", () => {
+        if (!window.isDestroyed()) window.maximize();
+      });
+    }
+    window.on("close", () => {
+      if (boundsSaveTimer) {
+        clearTimeout(boundsSaveTimer);
+        boundsSaveTimer = undefined;
+      }
+      writeSavedWindowBounds(window);
+    });
+  }
 
   window.on("close", (event) => {
     if (surfaceCloseShortcutIds.has(window.webContents.id)) {

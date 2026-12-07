@@ -747,6 +747,7 @@ export function SideChatPane({
                 extensionToolLabels={extensionToolLabels}
                 workspacePath={activeWorkspace.path}
                 onForkFromMessage={(messageIndex) => handleForkCurrentToSidePane(messageIndex)}
+                onForkToSideChat={(messageIndex) => handleForkCurrentToSidePane(messageIndex)}
                 annotations={annotations}
                 platform={api.platform}
               />

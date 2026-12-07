@@ -172,7 +172,6 @@ import {
 } from "../scheduled-tasks/scheduled-task-store";
 import {
   isSessionActivelyViewed,
-  isSessionVisibleInWindow,
 } from "../conversation/session-visibility";
 
 type StateListener = (state: DesktopAppState) => void;
@@ -833,6 +832,55 @@ export class DesktopAppStore {
       return {
         ...current,
         categoryIdBySession: nextMap,
+      };
+    });
+  }
+
+  async setThreadParent(
+    child: WorkspaceSessionTarget,
+    parent: WorkspaceSessionTarget | null,
+  ): Promise<DesktopAppState> {
+    await this.initialize();
+    const childKey = `${child.workspaceId}:${child.sessionId}`;
+    if (parent) {
+      const parentKey = `${parent.workspaceId}:${parent.sessionId}`;
+      if (childKey === parentKey) return this.emit();
+      // Reject cycles (parent cannot be a descendant of child).
+      const parentByChild = new Map(
+        this.state.forkLayout.forkLinks.map((link) => [
+          `${link.childWorkspaceId}:${link.childSessionId}`,
+          `${link.parentWorkspaceId}:${link.parentSessionId}`,
+        ]),
+      );
+      for (let cursor: string | undefined = parentKey; cursor; cursor = parentByChild.get(cursor)) {
+        if (cursor === childKey) return this.emit();
+      }
+    }
+    const childTitle = this.sessionFromState(toSessionRef(child))?.title ?? "";
+    return this.updateForkLayout((current) => {
+      const filtered = current.forkLinks.filter(
+        (link) => `${link.childWorkspaceId}:${link.childSessionId}` !== childKey,
+      );
+      if (!parent) {
+        return {
+          ...current,
+          forkLinks: filtered,
+        };
+      }
+      return {
+        ...current,
+        forkLinks: [
+          ...filtered,
+          {
+            id: `fork:${childKey}`,
+            parentWorkspaceId: parent.workspaceId,
+            parentSessionId: parent.sessionId,
+            childWorkspaceId: child.workspaceId,
+            childSessionId: child.sessionId,
+            title: childTitle,
+            status: "complete",
+          },
+        ],
       };
     });
   }
@@ -4814,7 +4862,7 @@ export class DesktopAppStore {
       workspaceId: this.state.selectedWorkspaceId,
       sessionId: this.state.selectedSessionId,
     } satisfies SessionRef;
-    if (!isSessionVisibleInWindow(this.state, sessionRef, this.getWindow())) {
+    if (!isSessionActivelyViewed(this.state, sessionRef, this.getWindow())) {
       return false;
     }
     if (this.restoredSelectedSessionKeysAwaitingSelection.has(sessionKey(sessionRef))) {
