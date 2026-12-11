@@ -970,7 +970,27 @@ export class DesktopAppStore {
     const sessionRef = toSessionRef(target);
     await this.ensureTranscriptLoaded(sessionRef);
     await this.ensureSessionSubscription(sessionRef);
+    if (this.isVisibleActiveSidePaneTab(sessionRef)) {
+      this.markSessionViewed(sessionRef);
+      this.schedulePersistUiState();
+      this.emit();
+    }
     return this.buildSelectedTranscriptRecord(sessionRef);
+  }
+
+  private isVisibleActiveSidePaneTab(sessionRef: SessionRef): boolean {
+    const ownerKey = this.currentSidePaneOwnerKey();
+    const activePane = ownerKey ? this.state.forkLayout.sidePaneBySession[ownerKey] : undefined;
+    if (!activePane?.open || activePane.tabs.length === 0) return false;
+    const activeTab =
+      activePane.tabs.find(
+        (tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) === activePane.activeTabKey,
+      ) ?? activePane.tabs[0];
+    return Boolean(
+      activeTab &&
+        activeTab.workspaceId === sessionRef.workspaceId &&
+        activeTab.sessionId === sessionRef.sessionId,
+    );
   }
 
   subscribeToSessionTranscript(
@@ -3848,6 +3868,18 @@ export class DesktopAppStore {
           );
           break;
         case "sessionOpened":
+          this.updateSessionConfig(event.sessionRef, event.snapshot.config);
+          this.updateSessionUsage(event.sessionRef, event.snapshot.usage);
+          this.updateLastRunOutcome(event.snapshot);
+          this.updateQueuedComposerMessages(event.sessionRef, event.snapshot.queuedMessages);
+          if (
+            this.isSelectedSession(event.sessionRef) ||
+            this.isVisibleActiveSidePaneTab(event.sessionRef)
+          ) {
+            this.markSessionViewed(event.sessionRef);
+          }
+          await this.refreshSessionCommands(event.sessionRef);
+          break;
         case "runCompleted":
           this.updateSessionConfig(event.sessionRef, event.snapshot.config);
           this.updateSessionUsage(event.sessionRef, event.snapshot.usage);
