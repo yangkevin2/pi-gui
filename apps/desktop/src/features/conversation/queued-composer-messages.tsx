@@ -45,9 +45,11 @@ export function QueuedComposerMessages({
           </button>
         </div>
       ) : null}
-      {messages.map((message) => (
+      {messages
+        .filter((message) => message.id !== editingQueuedMessageId)
+        .map((message) => (
         <div
-          className={`queued-composer-message ${message.id === editingQueuedMessageId ? "queued-composer-message--editing" : ""}`}
+          className="queued-composer-message"
           data-testid="queued-composer-message"
           key={message.id}
         >
