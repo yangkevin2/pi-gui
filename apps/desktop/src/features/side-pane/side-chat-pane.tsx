@@ -183,6 +183,21 @@ export function SideChatPane({
   }, [api]);
 
   useEffect(() => {
+    return api.onClipboardImagePasted((clipboardImage) => {
+      if (document.activeElement !== composerRef.current || !activeTab) return;
+      if (!clipboardImage.ok) {
+        if (clipboardImage.message) setForkError(clipboardImage.message);
+        return;
+      }
+      void updateSnapshot(setSnapshot, () =>
+        api.addSessionAttachments(activeTab, [clipboardImage.attachment]),
+      ).catch((error: unknown) => {
+        console.error("[renderer] addSessionAttachments(clipboard) failed", error);
+      });
+    });
+  }, [api, activeTab, setSnapshot, updateSnapshot]);
+
+  useEffect(() => {
     if (!activeTab) return;
     let cancelled = false;
     const tabKey = sidePaneTabKey(activeTab.workspaceId, activeTab.sessionId);
