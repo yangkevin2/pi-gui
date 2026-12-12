@@ -146,7 +146,7 @@ export function useSessionComposer(params: UseSessionComposerParams) {
         api.submitComposer(
           text,
           selectedSession.status === "running"
-            ? { deliverAs: options.deliverAs ?? "followUp" }
+            ? { deliverAs: options.deliverAs ?? "steer" }
             : undefined,
         ),
       );
@@ -373,7 +373,7 @@ export function useSessionComposer(params: UseSessionComposerParams) {
       selectedSession?.status === "running"
     ) {
       event.preventDefault();
-      submitComposerDraft({ deliverAs: event.metaKey || event.ctrlKey ? "steer" : "followUp" });
+      submitComposerDraft({ deliverAs: event.metaKey || event.ctrlKey ? "followUp" : "steer" });
       return;
     }
 

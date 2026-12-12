@@ -453,7 +453,7 @@ export function SideChatPane({
     if (!text && activeAttachments.length === 0) return;
     const key = activeTabKey;
     const target = activeTab;
-    const deliverAs = isRunning ? (options.deliverAs ?? "followUp") : undefined;
+    const deliverAs = isRunning ? (options.deliverAs ?? "steer") : undefined;
     if (pendingDraftPersistRef.current) {
       const pendingKey = sidePaneTabKey(
         pendingDraftPersistRef.current.target.workspaceId,
@@ -499,7 +499,7 @@ export function SideChatPane({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (isRunning) {
-        handleSubmit({ deliverAs: event.metaKey || event.ctrlKey ? "steer" : "followUp" });
+        handleSubmit({ deliverAs: event.metaKey || event.ctrlKey ? "followUp" : "steer" });
       } else {
         handleSubmit();
       }

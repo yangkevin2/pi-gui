@@ -538,7 +538,7 @@ async function submitComposerToSession(
     }
 
     if (isRunning && !resolvedRuntimeSlashCommand) {
-      const deliverAs = options.deliverAs ?? "followUp";
+      const deliverAs = options.deliverAs ?? "steer";
       const nextMessage = buildQueuedComposerMessage({
         existing: editingState
           ? store
