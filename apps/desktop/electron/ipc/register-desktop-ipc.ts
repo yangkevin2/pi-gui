@@ -134,6 +134,7 @@ type ConversationOwner = Pick<
   | "openThreadInSidePane"
   | "activateSidePaneTab"
   | "closeSidePaneTab"
+  | "reorderSidePaneTabs"
   | "setSidePaneOpen"
   | "withError"
 >;
@@ -474,6 +475,11 @@ export function registerDesktopIpc({
   );
   ipcMain.handle(desktopIpc.closeSidePaneTab, (event, rawTarget: unknown) =>
     run(event, () => owners.conversation.closeSidePaneTab(expectSessionTarget(rawTarget))),
+  );
+  ipcMain.handle(desktopIpc.reorderSidePaneTabs, (event, rawTabKeys: unknown) =>
+    run(event, () =>
+      owners.conversation.reorderSidePaneTabs(expectStringArray(rawTabKeys, "tabKeys")),
+    ),
   );
   ipcMain.handle(desktopIpc.setSidePaneOpen, (event, rawOpen: unknown) =>
     run(event, () => owners.conversation.setSidePaneOpen(expectBoolean(rawOpen, "open"))),

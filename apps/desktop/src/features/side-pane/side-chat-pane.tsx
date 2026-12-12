@@ -167,6 +167,8 @@ export function SideChatPane({
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
   const [copiedSideId, setCopiedSideId] = useState(false);
+  const [draggedTabKey, setDraggedTabKey] = useState<string | null>(null);
+  const [dropTabKey, setDropTabKey] = useState<string | null>(null);
   const timelinePaneRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -589,12 +591,53 @@ export function SideChatPane({
             const title = info?.session.title ?? "Thread";
             const running = info?.session.status === "running";
             const isActive = key === activeTabKey;
+            const isDropTarget = draggedTabKey !== null && dropTabKey === key && draggedTabKey !== key;
             return (
               <div
                 key={key}
-                className={`side-chat-pane__tab${isActive ? " side-chat-pane__tab--active" : ""}`}
+                className={`side-chat-pane__tab${isActive ? " side-chat-pane__tab--active" : ""}${isDropTarget ? " side-chat-pane__tab--drop-target" : ""}`}
                 role="tab"
                 aria-selected={isActive}
+                data-side-tab-key={key}
+                draggable={tabs.length > 1}
+                onDragStart={(event) => {
+                  if (tabs.length <= 1) return;
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", key);
+                  setDraggedTabKey(key);
+                  setDropTabKey(null);
+                }}
+                onDragEnd={() => {
+                  setDraggedTabKey(null);
+                  setDropTabKey(null);
+                }}
+                onDragOver={(event) => {
+                  if (!draggedTabKey || draggedTabKey === key) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  if (dropTabKey !== key) setDropTabKey(key);
+                }}
+                onDragLeave={() => {
+                  if (dropTabKey === key) setDropTabKey(null);
+                }}
+                onDrop={(event) => {
+                  if (!draggedTabKey || draggedTabKey === key) return;
+                  event.preventDefault();
+                  const keys = tabs.map((t) => sidePaneTabKey(t.workspaceId, t.sessionId));
+                  const fromIdx = keys.indexOf(draggedTabKey);
+                  const toIdx = keys.indexOf(key);
+                  setDraggedTabKey(null);
+                  setDropTabKey(null);
+                  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+                  const next = [...keys];
+                  const [moved] = next.splice(fromIdx, 1);
+                  next.splice(toIdx, 0, moved!);
+                  void updateSnapshot(setSnapshot, () => api.reorderSidePaneTabs(next)).catch(
+                    (error: unknown) => {
+                      console.error("[renderer] reorderSidePaneTabs failed", error);
+                    },
+                  );
+                }}
               >
                 <button
                   type="button"

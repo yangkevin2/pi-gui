@@ -283,6 +283,8 @@ contextBridge.exposeInMainWorld("piApp", {
     ipcRenderer.invoke(desktopIpc.activateSidePaneTab, target) as Promise<DesktopAppState>,
   closeSidePaneTab: (target: WorkspaceSessionTarget) =>
     ipcRenderer.invoke(desktopIpc.closeSidePaneTab, target) as Promise<DesktopAppState>,
+  reorderSidePaneTabs: (tabKeys: readonly string[]) =>
+    ipcRenderer.invoke(desktopIpc.reorderSidePaneTabs, tabKeys) as Promise<DesktopAppState>,
   setSidePaneOpen: (open: boolean) =>
     ipcRenderer.invoke(desktopIpc.setSidePaneOpen, open) as Promise<DesktopAppState>,
   onExtensionUiChanged: (listener: (update: SessionExtensionUiUpdate) => void) => {

@@ -953,6 +953,34 @@ export class DesktopAppStore {
     });
   }
 
+  async reorderSidePaneTabs(tabKeys: readonly string[]): Promise<DesktopAppState> {
+    await this.initialize();
+    const ownerKey = this.currentSidePaneOwnerKey();
+    if (!ownerKey) return this.emit();
+    return this.updateSidePaneForOwner(ownerKey, (pane) => {
+      const byKey = new Map(
+        pane.tabs.map((tab) => [sidePaneTabKey(tab.workspaceId, tab.sessionId), tab] as const),
+      );
+      const reordered: typeof pane.tabs[number][] = [];
+      const seen = new Set<string>();
+      for (const key of tabKeys) {
+        const tab = byKey.get(key);
+        if (tab && !seen.has(key)) {
+          seen.add(key);
+          reordered.push(tab);
+        }
+      }
+      for (const tab of pane.tabs) {
+        const key = sidePaneTabKey(tab.workspaceId, tab.sessionId);
+        if (!seen.has(key)) reordered.push(tab);
+      }
+      return {
+        ...pane,
+        tabs: reordered,
+      };
+    });
+  }
+
   async setSidePaneOpen(open: boolean): Promise<DesktopAppState> {
     await this.initialize();
     const ownerKey = this.currentSidePaneOwnerKey();

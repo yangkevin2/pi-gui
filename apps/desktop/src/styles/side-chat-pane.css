@@ -85,6 +85,12 @@
   border-color: var(--border-default);
 }
 
+.side-chat-pane__tab--drop-target {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--accent-tint-bg);
+}
+
 .side-chat-pane__tab-select {
   display: inline-flex;
   align-items: center;

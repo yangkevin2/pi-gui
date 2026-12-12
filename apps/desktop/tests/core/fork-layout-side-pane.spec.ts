@@ -316,6 +316,20 @@ test("multiple side-chat tabs, independent drafts, background streaming, queued 
     ];
     expect(tab1.sessionId).not.toBe(tab2.sessionId);
 
+    // Drag Tab 2 onto Tab 1 to reorder, then drag back to original order.
+    const tab1El = sidePane.locator(".side-chat-pane__tab").nth(0);
+    const tab2El = sidePane.locator(".side-chat-pane__tab").nth(1);
+    await tab2El.dragTo(tab1El);
+    await expect(sidePane.locator(".side-chat-pane__tab").nth(0)).toHaveAttribute(
+      "data-side-tab-key",
+      `${tab2.workspaceId}:${tab2.sessionId}`,
+    );
+    await sidePane.locator(".side-chat-pane__tab").nth(1).dragTo(sidePane.locator(".side-chat-pane__tab").nth(0));
+    await expect(sidePane.locator(".side-chat-pane__tab").nth(0)).toHaveAttribute(
+      "data-side-tab-key",
+      `${tab1.workspaceId}:${tab1.sessionId}`,
+    );
+
     // Type draft in Tab 2, switch to Tab 1, type draft in Tab 1, switch back to Tab 2.
     const sideComposer = sidePane.getByTestId("composer");
     await sideComposer.fill("Draft for tab two");

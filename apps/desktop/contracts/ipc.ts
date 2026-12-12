@@ -141,6 +141,7 @@ export const desktopIpc = {
   openThreadInSidePane: "pi-gui:open-thread-in-side-pane",
   activateSidePaneTab: "pi-gui:activate-side-pane-tab",
   closeSidePaneTab: "pi-gui:close-side-pane-tab",
+  reorderSidePaneTabs: "pi-gui:reorder-side-pane-tabs",
   setSidePaneOpen: "pi-gui:set-side-pane-open",
   extensionUiChanged: "pi-gui:extension-ui-changed",
   appCommand: "pi-gui:app-command",
@@ -794,6 +795,7 @@ export interface PiDesktopApi {
   openThreadInSidePane(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   activateSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
   closeSidePaneTab(target: WorkspaceSessionTarget): Promise<DesktopAppState>;
+  reorderSidePaneTabs(tabKeys: readonly string[]): Promise<DesktopAppState>;
   setSidePaneOpen(open: boolean): Promise<DesktopAppState>;
   onExtensionUiChanged(listener: PiDesktopExtensionUiListener): () => void;
   onCommand(listener: (command: PiDesktopCommand) => void): () => void;
