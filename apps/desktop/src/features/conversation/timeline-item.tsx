@@ -93,8 +93,12 @@ export function TimelineItem({
   readonly onToggleToolCall?: (callId: string) => void;
   readonly onViewFileInDiff?: (path: string) => void;
   readonly sourceMessageIndex?: number;
-  readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
-  readonly onForkToSideChat?: (messageIndex: number) => void;
+  readonly onForkFromMessage?: (
+    messageIndex: number,
+    preview?: string,
+    sourceMessageId?: string,
+  ) => void;
+  readonly onForkToSideChat?: (messageIndex: number, sourceMessageId?: string) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
   readonly scheduledOrigin?: ScheduledTaskOrigin;
   readonly workspacePath?: string;
@@ -174,8 +178,12 @@ function TimelineMessage({
 }: {
   readonly item: SessionTranscriptMessage;
   readonly sourceMessageIndex?: number;
-  readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
-  readonly onForkToSideChat?: (messageIndex: number) => void;
+  readonly onForkFromMessage?: (
+    messageIndex: number,
+    preview?: string,
+    sourceMessageId?: string,
+  ) => void;
+  readonly onForkToSideChat?: (messageIndex: number, sourceMessageId?: string) => void;
   readonly scheduledOrigin?: ScheduledTaskOrigin;
   readonly workspacePath?: string;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
@@ -311,7 +319,9 @@ function TimelineMessage({
                 aria-label="Fork conversation from this point"
                 data-testid="fork-from-message"
                 disabled={!onForkFromMessage}
-                onClick={() => onForkFromMessage?.(sourceMessageIndex, item.text)}
+                onClick={() =>
+                  onForkFromMessage?.(sourceMessageIndex, item.text, item.sourceMessageId)
+                }
               >
                 <ForkIcon />
                 <span className="timeline-item__action-label">Fork</span>
@@ -323,7 +333,7 @@ function TimelineMessage({
                   title="Open a side chat from this point in the same worktree"
                   aria-label="Open side chat from this point"
                   data-testid="side-chat-from-message"
-                  onClick={() => onForkToSideChat(sourceMessageIndex)}
+                  onClick={() => onForkToSideChat(sourceMessageIndex, item.sourceMessageId)}
                 >
                   <SidePanelIcon />
                   <span className="timeline-item__action-label">Side chat</span>

@@ -47,8 +47,12 @@ interface ConversationTimelineProps {
   readonly threadSearch: ThreadSearchModel;
   readonly onViewFileInDiff?: (path: string) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
-  readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
-  readonly onForkToSideChat?: (messageIndex: number) => void;
+  readonly onForkFromMessage?: (
+    messageIndex: number,
+    preview?: string,
+    sourceMessageId?: string,
+  ) => void;
+  readonly onForkToSideChat?: (messageIndex: number, sourceMessageId?: string) => void;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
   readonly onExtensionAction?: RunExtensionAction;
   readonly extensionToolLabels: ExtensionToolLabels;
@@ -292,8 +296,12 @@ interface MeasuredTimelineItemProps {
   readonly onViewFileInDiff?: (path: string) => void;
   readonly onOpenTurnChange?: OpenTurnChange;
   readonly sourceMessageIndex?: number;
-  readonly onForkFromMessage?: (messageIndex: number, preview?: string) => void;
-  readonly onForkToSideChat?: (messageIndex: number) => void;
+  readonly onForkFromMessage?: (
+    messageIndex: number,
+    preview?: string,
+    sourceMessageId?: string,
+  ) => void;
+  readonly onForkToSideChat?: (messageIndex: number, sourceMessageId?: string) => void;
   readonly onOpenWorkspaceFileLine?: (target: WorkspaceFileLine) => void;
   readonly onExtensionAction?: RunExtensionAction;
   readonly scheduledOrigin?: ScheduledTaskOrigin;

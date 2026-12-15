@@ -414,7 +414,10 @@ export function SideChatPane({
     onEnableExtension: enableMentionExtension,
   });
 
-  const handleForkCurrentToSidePane = (sourceMessageIndex?: number) => {
+  const handleForkCurrentToSidePane = (
+    sourceMessageIndex?: number,
+    sourceMessageId?: string,
+  ) => {
     const sourceWs = sourceMessageIndex !== undefined ? activeWorkspace : selectedWorkspace;
     const sourceSess = sourceMessageIndex !== undefined ? activeSession : selectedSession;
     if (!sourceWs || !sourceSess || forking) return;
@@ -427,6 +430,7 @@ export function SideChatPane({
         sourceSessionId: sourceSess.id,
         rootWorkspaceId,
         environment: "local",
+        ...(sourceMessageId ? { sourceMessageId } : {}),
         ...(sourceMessageIndex !== undefined ? { sourceMessageIndex } : {}),
         position: "after",
         openInSidePane: true,
@@ -810,8 +814,12 @@ export function SideChatPane({
                 onOpenWorkspaceFileLine={onOpenWorkspaceFileLine}
                 extensionToolLabels={extensionToolLabels}
                 workspacePath={activeWorkspace.path}
-                onForkFromMessage={(messageIndex) => handleForkCurrentToSidePane(messageIndex)}
-                onForkToSideChat={(messageIndex) => handleForkCurrentToSidePane(messageIndex)}
+                onForkFromMessage={(messageIndex, _preview, sourceMessageId) =>
+                  handleForkCurrentToSidePane(messageIndex, sourceMessageId)
+                }
+                onForkToSideChat={(messageIndex, sourceMessageId) =>
+                  handleForkCurrentToSidePane(messageIndex, sourceMessageId)
+                }
                 annotations={annotations}
                 platform={api.platform}
               />

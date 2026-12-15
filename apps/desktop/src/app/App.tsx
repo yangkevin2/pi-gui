@@ -811,7 +811,7 @@ export default function App() {
     });
   };
 
-  const handleForkMessageToSideChat = (messageIndex: number) => {
+  const handleForkMessageToSideChat = (messageIndex: number, sourceMessageId?: string) => {
     if (!api || !selectedWorkspace || !selectedSession) return;
     const rootWorkspaceId = selectedWorkspace.rootWorkspaceId ?? selectedWorkspace.id;
     void updateSnapshot(setSnapshot, () =>
@@ -820,6 +820,7 @@ export default function App() {
         sourceSessionId: selectedSession.id,
         rootWorkspaceId,
         environment: "local",
+        ...(sourceMessageId ? { sourceMessageId } : {}),
         sourceMessageIndex: messageIndex,
         position: "after",
         openInSidePane: true,

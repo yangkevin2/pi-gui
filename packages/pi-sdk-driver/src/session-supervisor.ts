@@ -3291,28 +3291,41 @@ function resolveForkSourceEntry(
   );
 
   if (options.sourceMessageId) {
-    return messageEntries.find((entry) => entry.id === options.sourceMessageId);
+    const byId = messageEntries.find((entry) => entry.id === options.sourceMessageId);
+    if (byId) return byId;
   }
+
+  const latestUserOrAssistant = () => {
+    for (let i = messageEntries.length - 1; i >= 0; i -= 1) {
+      const entry = messageEntries[i]!;
+      if (entry.message.role === "assistant" || entry.message.role === "user") {
+        return entry;
+      }
+    }
+    return undefined;
+  };
 
   const renderedMessageItems = transcriptFromMessages(renderedMessages).filter(
     (item): item is SessionTranscriptMessage => item.kind === "message",
   );
   if (options.sourceMessageIndex !== undefined) {
-    return findBranchEntryForRenderedMessageIndex(
+    const matched = findBranchEntryForRenderedMessageIndex(
       branch,
       renderedMessageItems,
       options.sourceMessageIndex,
     );
+    if (matched) return matched;
+    // Live UI transcripts can include optimistic/streaming rows that push sourceMessageIndex
+    // past the committed branch tail; when forking after the tail, snap to the last committed entry.
+    if (options.position === "after" && options.sourceMessageIndex >= renderedMessageItems.length) {
+      return latestUserOrAssistant();
+    }
+    return undefined;
   }
 
   if (options.userMessageIndex === undefined) {
     if (options.position === "after") {
-      for (let i = messageEntries.length - 1; i >= 0; i -= 1) {
-        const entry = messageEntries[i]!;
-        if (entry.message.role === "assistant" || entry.message.role === "user") {
-          return entry;
-        }
-      }
+      return latestUserOrAssistant();
     }
     return undefined;
   }
