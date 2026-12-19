@@ -168,7 +168,8 @@ export function SideChatPane({
   const [forkError, setForkError] = useState<string | null>(null);
   const [copiedSideId, setCopiedSideId] = useState(false);
   const [draggedTabKey, setDraggedTabKey] = useState<string | null>(null);
-  const [dropTabKey, setDropTabKey] = useState<string | null>(null);
+  const [dragOrderKeys, setDragOrderKeys] = useState<readonly string[] | null>(null);
+  const dragCommittedRef = useRef(false);
   const timelinePaneRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -538,6 +539,43 @@ export function SideChatPane({
   const paneStyle: (CSSProperties & { "--side-chat-ratio": string }) | undefined =
     ratio === undefined ? undefined : { "--side-chat-ratio": `${ratio}cqw` };
 
+  const displayedTabs = useMemo(() => {
+    if (!dragOrderKeys) return tabs;
+    const byKey = new Map(
+      tabs.map((tab) => [sidePaneTabKey(tab.workspaceId, tab.sessionId), tab] as const),
+    );
+    const ordered: SidePaneTab[] = [];
+    const seen = new Set<string>();
+    for (const key of dragOrderKeys) {
+      const tab = byKey.get(key);
+      if (tab && !seen.has(key)) {
+        seen.add(key);
+        ordered.push(tab);
+      }
+    }
+    for (const tab of tabs) {
+      const key = sidePaneTabKey(tab.workspaceId, tab.sessionId);
+      if (!seen.has(key)) ordered.push(tab);
+    }
+    return ordered;
+  }, [tabs, dragOrderKeys]);
+
+  const commitTabReorder = (nextKeys: readonly string[] | null) => {
+    setDraggedTabKey(null);
+    setDragOrderKeys(null);
+    if (!nextKeys) return;
+    const originalKeys = tabs.map((t) => sidePaneTabKey(t.workspaceId, t.sessionId));
+    const changed =
+      nextKeys.length === originalKeys.length &&
+      nextKeys.some((k, i) => k !== originalKeys[i]);
+    if (!changed) return;
+    void updateSnapshot(setSnapshot, () => api.reorderSidePaneTabs(nextKeys)).catch(
+      (error: unknown) => {
+        console.error("[renderer] reorderSidePaneTabs failed", error);
+      },
+    );
+  };
+
   return (
     <aside
       ref={paneRef}
@@ -588,18 +626,31 @@ export function SideChatPane({
           });
         }}
       >
-        <div className="side-chat-pane__tabs">
-          {tabs.map((tab) => {
+        <div
+          className="side-chat-pane__tabs"
+          onDragOver={(event) => {
+            if (!draggedTabKey) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          }}
+          onDrop={(event) => {
+            if (!draggedTabKey) return;
+            event.preventDefault();
+            dragCommittedRef.current = true;
+            commitTabReorder(dragOrderKeys);
+          }}
+        >
+          {displayedTabs.map((tab) => {
             const key = sidePaneTabKey(tab.workspaceId, tab.sessionId);
             const info = sessionLookup.get(key);
             const title = info?.session.title ?? "Thread";
             const running = info?.session.status === "running";
             const isActive = key === activeTabKey;
-            const isDropTarget = draggedTabKey !== null && dropTabKey === key && draggedTabKey !== key;
+            const isDragging = draggedTabKey === key;
             return (
               <div
                 key={key}
-                className={`side-chat-pane__tab${isActive ? " side-chat-pane__tab--active" : ""}${isDropTarget ? " side-chat-pane__tab--drop-target" : ""}`}
+                className={`side-chat-pane__tab${isActive ? " side-chat-pane__tab--active" : ""}${isDragging ? " side-chat-pane__tab--dragging" : ""}`}
                 role="tab"
                 aria-selected={isActive}
                 data-side-tab-key={key}
@@ -608,39 +659,40 @@ export function SideChatPane({
                   if (tabs.length <= 1) return;
                   event.dataTransfer.effectAllowed = "move";
                   event.dataTransfer.setData("text/plain", key);
+                  dragCommittedRef.current = false;
                   setDraggedTabKey(key);
-                  setDropTabKey(null);
+                  setDragOrderKeys(tabs.map((t) => sidePaneTabKey(t.workspaceId, t.sessionId)));
                 }}
                 onDragEnd={() => {
-                  setDraggedTabKey(null);
-                  setDropTabKey(null);
+                  if (!dragCommittedRef.current) {
+                    setDraggedTabKey(null);
+                    setDragOrderKeys(null);
+                  }
+                  dragCommittedRef.current = false;
                 }}
                 onDragOver={(event) => {
                   if (!draggedTabKey || draggedTabKey === key) return;
                   event.preventDefault();
+                  event.stopPropagation();
                   event.dataTransfer.dropEffect = "move";
-                  if (dropTabKey !== key) setDropTabKey(key);
-                }}
-                onDragLeave={() => {
-                  if (dropTabKey === key) setDropTabKey(null);
+                  setDragOrderKeys((current) => {
+                    const keys =
+                      current ?? tabs.map((t) => sidePaneTabKey(t.workspaceId, t.sessionId));
+                    const fromIdx = keys.indexOf(draggedTabKey);
+                    const toIdx = keys.indexOf(key);
+                    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return current;
+                    const next = [...keys];
+                    const [moved] = next.splice(fromIdx, 1);
+                    next.splice(toIdx, 0, moved!);
+                    return next;
+                  });
                 }}
                 onDrop={(event) => {
-                  if (!draggedTabKey || draggedTabKey === key) return;
+                  if (!draggedTabKey) return;
                   event.preventDefault();
-                  const keys = tabs.map((t) => sidePaneTabKey(t.workspaceId, t.sessionId));
-                  const fromIdx = keys.indexOf(draggedTabKey);
-                  const toIdx = keys.indexOf(key);
-                  setDraggedTabKey(null);
-                  setDropTabKey(null);
-                  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
-                  const next = [...keys];
-                  const [moved] = next.splice(fromIdx, 1);
-                  next.splice(toIdx, 0, moved!);
-                  void updateSnapshot(setSnapshot, () => api.reorderSidePaneTabs(next)).catch(
-                    (error: unknown) => {
-                      console.error("[renderer] reorderSidePaneTabs failed", error);
-                    },
-                  );
+                  event.stopPropagation();
+                  dragCommittedRef.current = true;
+                  commitTabReorder(dragOrderKeys);
                 }}
               >
                 <button

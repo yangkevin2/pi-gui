@@ -85,10 +85,10 @@
   border-color: var(--border-default);
 }
 
-.side-chat-pane__tab--drop-target {
-  outline: 1.5px solid var(--accent);
+.side-chat-pane__tab--dragging {
+  opacity: 0.45;
+  outline: 1.5px dashed var(--accent);
   outline-offset: -1px;
-  background: var(--accent-tint-bg);
 }
 
 .side-chat-pane__tab-select {
