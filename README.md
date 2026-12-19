@@ -201,6 +201,39 @@ separately through the standalone
 [`computer-use-mcp`](https://github.com/minghinmatthewlam/computer-use-mcp) server, which any
 MCP-capable agent can use.
 
+## Web search and browser tools (Exa + Playwright MCP)
+
+To give Pi agents web search, page retrieval, and headless browser inspection across all
+workspaces, write the following to `~/.pi/agent/mcp.json` (merging under `mcpServers` if the
+file already exists):
+
+```json
+{
+  "mcpServers": {
+    "exa": {
+      "url": "https://mcp.exa.ai/mcp",
+      "description": "Web search and code/docs retrieval via Exa"
+    },
+    "playwright": {
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest", "--headless"],
+      "description": "Headless browser automation and page inspection via Playwright"
+    }
+  }
+}
+```
+
+Verify both servers connect and expose their tools:
+
+```bash
+pi mcp list
+```
+
+Expected output shows `exa: connected` (`web_search_exa`, `web_fetch_exa`) and
+`playwright: connected` (browser navigation, snapshot, click, screenshot, and evaluation tools).
+New threads pick up the servers automatically; existing threads load them after `/reload` or an
+app restart. You can inspect or toggle them in **Settings → MCP**.
+
 ## Acknowledgements
 
 Built on [`@earendil-works/pi-coding-agent`](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)
