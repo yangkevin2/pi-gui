@@ -34,6 +34,8 @@ import { latestSessionActivityAt, previewFromTranscript } from "../application/a
 import type { RefreshStateOptions } from "../application/refresh-state-options";
 import {
   archiveChildThreadsAction,
+  archiveWorkspaceThreadsAction,
+  type ArchiveWorkspaceThreadsToolDetails,
   createChildThreadAction,
   createChildThreadPromptFromToolOutput,
   createChildThreadToolName,
@@ -141,6 +143,10 @@ export interface OrchestrationOwner {
     parentRef: SessionRef,
     threadIds: readonly string[],
   ): Promise<AgentToolResult<ArchiveChildThreadsToolDetails>>;
+  archiveWorkspaceThreadsToolResult(
+    callerRef: SessionRef,
+    threadIds: readonly string[],
+  ): Promise<AgentToolResult<ArchiveWorkspaceThreadsToolDetails>>;
   reconcileDueSupervisionLoops(): { readonly changed: boolean };
   cancelChildRunsForParent(parentRef: SessionRef): Promise<void>;
   sendChildThreadFollowUp(input: SendChildThreadFollowUpInput): Promise<DesktopAppState>;
@@ -180,6 +186,8 @@ export function createOrchestrationOwner(store: OrchestrationOwnerHost): Orchest
   return {
     archiveChildThreadsToolResult: (parentRef, threadIds) =>
       archiveChildThreadsToolResult(store, parentRef, threadIds),
+    archiveWorkspaceThreadsToolResult: (callerRef, threadIds) =>
+      archiveWorkspaceThreadsToolResult(store, callerRef, threadIds),
     reconcileDueSupervisionLoops: () => reconcileDueSupervisionLoops(store),
     cancelChildRunsForParent: (parentRef) => cancelChildRunsForParent(store, parentRef),
     sendChildThreadFollowUp: (input) => sendChildThreadFollowUp(store, input),
@@ -675,6 +683,93 @@ async function archiveChildThreadsToolResult(
     ],
     details: { action: archiveChildThreadsAction, archived, skipped },
   };
+}
+
+async function archiveWorkspaceThreadsToolResult(
+  store: OrchestrationOwnerHost,
+  callerRef: SessionRef,
+  threadIds: readonly string[],
+): Promise<AgentToolResult<ArchiveWorkspaceThreadsToolDetails>> {
+  await store.initialize();
+  const archived: string[] = [];
+  const skipped: { threadId: string; reason: string }[] = [];
+  for (const threadId of new Set(threadIds)) {
+    try {
+      const targetRef = resolveWorkspaceThreadForArchive(store, callerRef, threadId);
+      assertArchivableWorkspaceThread(store, targetRef);
+      await store.ensureSessionReady(targetRef);
+      assertArchivableWorkspaceThread(store, targetRef);
+      const unfinished = unfinishedChildReason(store, targetRef);
+      if (unfinished) {
+        throw new Error(`${unfinished.replace(/^Child thread/, "Thread")}; it was not archived.`);
+      }
+      await store.archiveIdleSession(targetRef, { lastRunOutcome: "completed" });
+      const linkedChild = store
+        .orchestrationChildren()
+        .find((entry) => sessionKey(childSessionRef(entry)) === sessionKey(targetRef));
+      if (linkedChild) {
+        updateChildSupervisionLoop(store, linkedChild.id, "stop", "Thread archived.");
+      }
+      archived.push(targetRef.sessionId);
+    } catch (error) {
+      skipped.push({ threadId, reason: errorMessage(error) });
+    }
+  }
+  if (archived.length) {
+    await store.persistUiState();
+    store.emit();
+  }
+  return {
+    content: [
+      {
+        type: "text",
+        text: [
+          `Archived ${archived.length} workspace thread(s). History and drafts are kept; restore them from the sidebar.`,
+          ...archived.map((id) => `Archived: ${id}`),
+          ...skipped.map((item) => `Skipped ${item.threadId}: ${item.reason}`),
+        ].join("\n"),
+      },
+    ],
+    details: { action: archiveWorkspaceThreadsAction, archived, skipped },
+  };
+}
+
+function resolveWorkspaceThreadForArchive(
+  store: OrchestrationOwnerHost,
+  callerRef: SessionRef,
+  threadId: string,
+): SessionRef {
+  const workspace = store
+    .orchestrationState()
+    .workspaces.find((entry) => entry.id === callerRef.workspaceId);
+  const matched = workspace?.sessions.find(
+    (session) =>
+      session.id === threadId ||
+      sessionKey({ workspaceId: workspace.id, sessionId: session.id }) === threadId,
+  );
+  if (!workspace || !matched) {
+    throw new Error("Only threads in the current workspace can be archived.");
+  }
+  const ref: SessionRef = { workspaceId: workspace.id, sessionId: matched.id };
+  if (sessionKey(ref) === sessionKey(callerRef)) {
+    throw new Error("Cannot archive the current thread.");
+  }
+  return ref;
+}
+
+function assertArchivableWorkspaceThread(store: OrchestrationOwnerHost, ref: SessionRef): void {
+  const session = store.sessionFromState(ref);
+  if (!session) throw new Error("Thread was not found.");
+  if (session.archivedAt) throw new Error("Thread is already archived.");
+  const openDescendant = store
+    .orchestrationChildren()
+    .some(
+      (entry) =>
+        entry.parentWorkspaceId === ref.workspaceId &&
+        entry.parentSessionId === ref.sessionId &&
+        !store.sessionFromState(childSessionRef(entry))?.archivedAt,
+    );
+  if (openDescendant) throw new Error("This thread has unarchived child threads.");
 }
 
 /** Resolves an id only among the caller's own children, never the UI selection. */

@@ -16,6 +16,8 @@ export const sendMessageToThreadToolName = "send_message_to_thread";
 export const sendMessageToThreadAction = "pi_gui_send_message_to_thread";
 export const archiveChildThreadsToolName = "archive_child_threads";
 export const archiveChildThreadsAction = "pi_gui_archive_child_threads";
+export const archiveWorkspaceThreadsToolName = "archive_workspace_threads";
+export const archiveWorkspaceThreadsAction = "pi_gui_archive_workspace_threads";
 
 /** Every pi-gui thread tool. Their names are not file or search tools, whatever they contain. */
 export const orchestrationToolNames: ReadonlySet<string> = new Set([
@@ -24,10 +26,18 @@ export const orchestrationToolNames: ReadonlySet<string> = new Set([
   readThreadToolName,
   sendMessageToThreadToolName,
   archiveChildThreadsToolName,
+  archiveWorkspaceThreadsToolName,
 ]);
 
 export interface ArchiveChildThreadsToolDetails {
   readonly action: typeof archiveChildThreadsAction;
+  readonly archived: readonly string[];
+  readonly skipped: readonly { readonly threadId: string; readonly reason: string }[];
+  readonly error?: string;
+}
+
+export interface ArchiveWorkspaceThreadsToolDetails {
+  readonly action: typeof archiveWorkspaceThreadsAction;
   readonly archived: readonly string[];
   readonly skipped: readonly { readonly threadId: string; readonly reason: string }[];
   readonly error?: string;
@@ -110,6 +120,10 @@ export interface OrchestrationRuntimeBridge {
     ctx: ExtensionContext,
     threadIds: readonly string[],
   ) => Promise<AgentToolResult<ArchiveChildThreadsToolDetails>>;
+  readonly archiveWorkspaceThreads: (
+    ctx: ExtensionContext,
+    threadIds: readonly string[],
+  ) => Promise<AgentToolResult<ArchiveWorkspaceThreadsToolDetails>>;
   readonly createChildThread: (
     ctx: ExtensionContext,
     input: { readonly prompt: string; readonly toolCallId: string },
@@ -130,6 +144,7 @@ export interface OrchestrationRuntimeBridge {
 
 type OrchestrationToolDetails =
   | ArchiveChildThreadsToolDetails
+  | ArchiveWorkspaceThreadsToolDetails
   | CreateChildThreadToolDetails
   | ListThreadsToolDetails
   | ReadThreadToolDetails
@@ -345,6 +360,64 @@ function createArchiveChildThreadsTool(
   };
 }
 
+function createArchiveWorkspaceThreadsTool(
+  bridge: OrchestrationRuntimeBridge,
+): ToolDefinition<any, OrchestrationToolDetails> {
+  return {
+    name: archiveWorkspaceThreadsToolName,
+    label: "Archive completed workspace threads",
+    description:
+      "Archive idle, completed threads in the current workspace (such as old scheduled-task monitor threads), preserving their history and drafts. Running, queued, incomplete, current, and other-workspace threads are skipped. Archived threads can be restored from the sidebar.",
+    promptSnippet:
+      "archive_workspace_threads: archive idle workspace threads only when the user explicitly requests it.",
+    promptGuidelines: [
+      "Only use archive_workspace_threads after the user explicitly asks to archive workspace threads (such as old scheduled-task monitor threads); never archive proactively.",
+      "Use list_threads to identify the exact thread ids in the current workspace before calling archive_workspace_threads.",
+      "Pass exact thread ids and report the archived and skipped results. Never stop running threads or discard queued messages to make them eligible.",
+    ],
+    parameters: {
+      type: "object",
+      properties: {
+        thread_ids: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: 100,
+          description: "Exact idle, completed thread ids in the current workspace returned by list_threads.",
+        },
+      },
+      required: ["thread_ids"],
+    },
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (
+        !isRecord(params) ||
+        !Array.isArray(params.thread_ids) ||
+        params.thread_ids.length < 1 ||
+        params.thread_ids.length > 100 ||
+        !params.thread_ids.every(
+          (id): id is string => typeof id === "string" && id.trim().length > 0,
+        )
+      ) {
+        return {
+          content: [
+            { type: "text", text: "archive_workspace_threads requires 1–100 exact thread_ids." },
+          ],
+          details: {
+            action: archiveWorkspaceThreadsAction,
+            archived: [],
+            skipped: [],
+            error: "Invalid thread_ids",
+          },
+        };
+      }
+      return bridge.archiveWorkspaceThreads(
+        ctx,
+        params.thread_ids.map((id: string) => id.trim()),
+      );
+    },
+  };
+}
+
 export function createOrchestrationRuntimeTools(
   bridge: OrchestrationRuntimeBridge,
 ): readonly ToolDefinition<any, OrchestrationToolDetails>[] {
@@ -354,6 +427,7 @@ export function createOrchestrationRuntimeTools(
     createReadThreadTool(bridge),
     createSendMessageToThreadTool(bridge),
     createArchiveChildThreadsTool(bridge),
+    createArchiveWorkspaceThreadsTool(bridge),
   ];
 }
 

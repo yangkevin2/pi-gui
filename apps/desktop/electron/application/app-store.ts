@@ -1672,6 +1672,11 @@ export class DesktopAppStore {
     return this.orchestrationOwner.archiveChildThreadsToolResult(parentRef, threadIds);
   }
 
+  async archiveWorkspaceThreadsToolResult(callerRef: SessionRef, threadIds: readonly string[]) {
+    await this.initialize();
+    return this.orchestrationOwner.archiveWorkspaceThreadsToolResult(callerRef, threadIds);
+  }
+
   async readThreadToolResult(parentRef: SessionRef, threadId: string) {
     await this.initialize();
     return this.orchestrationOwner.readThreadToolResult(parentRef, threadId);

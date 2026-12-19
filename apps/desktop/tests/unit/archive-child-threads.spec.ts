@@ -100,3 +100,78 @@ test("a child the user archived while it opened is not archived again", async ()
   ]);
   expect(f.archiveWrites).toEqual([]);
 });
+
+test("archiveWorkspaceThreadsToolResult archives idle completed top-level workspace threads and skips running, queued, current, and other-workspace threads", async () => {
+  const archiveWrites: string[] = [];
+  const archivedAt = new Map<string, string>();
+  const statusById = new Map<string, "idle" | "running" | "failed">([
+    ["caller", "idle"],
+    ["old-monitor-1", "idle"],
+    ["running-thread", "running"],
+    ["queued-thread", "idle"],
+    ["other-ws-thread", "idle"],
+  ]);
+  const host = {
+    initialize: async () => undefined,
+    orchestrationChildren: () => [],
+    orchestrationState: () => ({
+      workspaces: [
+        {
+          id: "ws",
+          name: "precog8",
+          path: "/tmp/precog8",
+          kind: "primary",
+          sessions: [
+            { id: "caller", title: "Caller", status: "idle", updatedAt: timestamp, hasUnseenUpdate: false },
+            { id: "old-monitor-1", title: "Old monitor", status: "idle", updatedAt: timestamp, hasUnseenUpdate: false },
+            { id: "running-thread", title: "Running", status: "running", updatedAt: timestamp, hasUnseenUpdate: false },
+            { id: "queued-thread", title: "Queued", status: "idle", updatedAt: timestamp, hasUnseenUpdate: false },
+          ],
+        },
+        {
+          id: "ws-other",
+          name: "precog7",
+          path: "/tmp/precog7",
+          kind: "primary",
+          sessions: [
+            { id: "other-ws-thread", title: "Other", status: "idle", updatedAt: timestamp, hasUnseenUpdate: false },
+          ],
+        },
+      ],
+      orchestrationChildren: [],
+    }),
+    replaceOrchestrationChildren: () => undefined,
+    sessionFromState: (ref: SessionRef) => ({
+      title: ref.sessionId,
+      status: statusById.get(ref.sessionId) ?? "idle",
+      updatedAt: timestamp,
+      ...(archivedAt.has(ref.sessionId) ? { archivedAt: archivedAt.get(ref.sessionId) } : {}),
+    }),
+    ensureSessionReady: async () => undefined,
+    lastRunOutcome: () => "completed" as const,
+    archiveIdleSession: async (ref: SessionRef) => {
+      archiveWrites.push(sessionKey(ref));
+      archivedAt.set(ref.sessionId, timestamp);
+    },
+    getQueuedComposerMessages: (ref: SessionRef) =>
+      ref.sessionId === "queued-thread" ? [{ id: "q1", text: "queued", mode: "followUp", createdAt: timestamp, attachments: [] }] : [],
+    transcriptFor: () => workerReply,
+    persistUiState: async () => undefined,
+    emit: () => undefined,
+  };
+  const owner = createOrchestrationOwner(
+    host as unknown as Parameters<typeof createOrchestrationOwner>[0],
+  );
+  const result = await owner.archiveWorkspaceThreadsToolResult(
+    { workspaceId: "ws", sessionId: "caller" },
+    ["old-monitor-1", "caller", "running-thread", "queued-thread", "other-ws-thread"],
+  );
+  expect(result.details.archived).toEqual(["old-monitor-1"]);
+  expect(archiveWrites).toEqual([sessionKey({ workspaceId: "ws", sessionId: "old-monitor-1" })]);
+  expect(result.details.skipped).toEqual([
+    { threadId: "caller", reason: "Cannot archive the current thread." },
+    { threadId: "running-thread", reason: "Thread is running or has queued messages; it was not archived." },
+    { threadId: "queued-thread", reason: "Thread is running or has queued messages; it was not archived." },
+    { threadId: "other-ws-thread", reason: "Only threads in the current workspace can be archived." },
+  ]);
+});

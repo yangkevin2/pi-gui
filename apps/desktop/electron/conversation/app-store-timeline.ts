@@ -18,6 +18,7 @@ import {
 } from "../application/app-store-utils";
 import {
   archiveChildThreadsToolName,
+  archiveWorkspaceThreadsToolName,
   createChildThreadToolName,
   listThreadsToolName,
   orchestrationToolNames,
@@ -445,6 +446,9 @@ function toolLabel(toolName: string, input: unknown): string {
   }
   if (toolName === archiveChildThreadsToolName) {
     return "Archived child threads";
+  }
+  if (toolName === archiveWorkspaceThreadsToolName) {
+    return "Archived workspace threads";
   }
   if (looksLikeSearch(toolName, input)) {
     return detail ? `Searched ${detail}` : `Searched with ${toolName}`;

@@ -196,6 +196,13 @@ function createStoreBackedOrchestrationRuntimeBridge(): OrchestrationRuntimeBrid
       await store.initialize();
       return store.archiveChildThreadsToolResult(sessionRefFromExtensionContext(ctx), threadIds);
     },
+    archiveWorkspaceThreads: async (ctx, threadIds) => {
+      await store.initialize();
+      return store.archiveWorkspaceThreadsToolResult(
+        sessionRefFromExtensionContext(ctx),
+        threadIds,
+      );
+    },
     createChildThread: async (ctx, input) => {
       await store.initialize();
       return store.createChildThreadToolResult(sessionRefFromExtensionContext(ctx), input);
