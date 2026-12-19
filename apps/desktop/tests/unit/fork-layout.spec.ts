@@ -245,3 +245,132 @@ test("buildThreadSidebarModel rolls up running side-pane tab status onto parent 
   const afterPromoted = buildThreadSidebarModel(makeState(false));
   expect(afterPromoted.workspaceGroups[0]?.threads[0]?.sidePaneStatus).toBeUndefined();
 });
+
+test("buildThreadSidebarModel attaches active scheduledTask metadata to target/origin and rolls up from side-pane tabs, ignoring paused/runs", () => {
+  const base = createEmptyDesktopAppState();
+  const state: DesktopAppState = {
+    ...base,
+    selectedWorkspaceId: "ws-1",
+    selectedSessionId: "parent-with-side",
+    workspaces: [
+      {
+        id: "ws-1",
+        name: "precog8",
+        path: "/tmp/precog8",
+        kind: "primary",
+        sessions: [
+          {
+            id: "origin-1",
+            title: "Origin thread",
+            updatedAt: "2026-12-19T10:00:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+          {
+            id: "target-1",
+            title: "Target thread",
+            updatedAt: "2026-12-19T10:01:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+          {
+            id: "run-1",
+            title: "Historical run thread",
+            updatedAt: "2026-12-19T10:02:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+          {
+            id: "paused-1",
+            title: "Paused thread",
+            updatedAt: "2026-12-19T10:03:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+          {
+            id: "parent-with-side",
+            title: "Parent with timed side chat",
+            updatedAt: "2026-12-19T10:04:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+          {
+            id: "side-timed",
+            title: "Side chat with timer",
+            updatedAt: "2026-12-19T10:05:00.000Z",
+            status: "idle",
+            hasUnseenUpdate: false,
+          },
+        ],
+      },
+    ],
+    forkLayout: {
+      version: 1,
+      forkLinks: [],
+      categories: [],
+      categoryIdBySession: {},
+      sidePaneBySession: {
+        "ws-1:parent-with-side": {
+          open: true,
+          tabs: [{ workspaceId: "ws-1", sessionId: "side-timed" }],
+          activeTabKey: "ws-1:side-timed",
+        },
+      },
+    },
+    scheduledTasks: [
+      {
+        id: "task-1",
+        title: "Check checkpoints every 2h",
+        instruction: "Check HF",
+        status: "active",
+        schedule: { kind: "interval", everyMs: 7200000 },
+        target: { kind: "existing-thread", workspaceId: "ws-1", sessionId: "target-1" },
+        originSessionId: "origin-1",
+        createdAt: "2026-12-19T10:00:00.000Z",
+        updatedAt: "2026-12-19T10:00:00.000Z",
+        nextRunAt: "2026-12-19T12:00:00.000Z",
+        runs: [
+          {
+            id: "r1",
+            sessionId: "run-1",
+            workspaceId: "ws-1",
+            firedAt: "2026-12-19T10:02:00.000Z",
+            instruction: "Check HF",
+            outcome: "started",
+          },
+        ],
+      },
+      {
+        id: "task-side",
+        title: "Side chat timer",
+        instruction: "Check",
+        status: "active",
+        schedule: { kind: "interval", everyMs: 3600000 },
+        target: { kind: "existing-thread", workspaceId: "ws-1", sessionId: "side-timed" },
+        originSessionId: "side-timed",
+        createdAt: "2026-12-19T10:05:00.000Z",
+        updatedAt: "2026-12-19T10:05:00.000Z",
+        runs: [],
+      },
+      {
+        id: "task-paused",
+        title: "Paused task",
+        instruction: "Paused",
+        status: "paused",
+        schedule: { kind: "interval", everyMs: 900000 },
+        target: { kind: "existing-thread", workspaceId: "ws-1", sessionId: "paused-1" },
+        createdAt: "2026-12-19T08:00:00.000Z",
+        updatedAt: "2026-12-19T09:00:00.000Z",
+        runs: [],
+      },
+    ],
+  };
+
+  const model = buildThreadSidebarModel(state);
+  const byId = new Map(model.workspaceGroups[0]!.threads.map((t) => [t.session.id, t]));
+  expect(byId.get("origin-1")?.scheduledTask?.status).toBe("active");
+  expect(byId.get("target-1")?.scheduledTask?.status).toBe("active");
+  expect(byId.get("parent-with-side")?.scheduledTask?.status).toBe("active");
+  expect(byId.get("run-1")?.scheduledTask).toBeUndefined();
+  expect(byId.get("paused-1")?.scheduledTask).toBeUndefined();
+});

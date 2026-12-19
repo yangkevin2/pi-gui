@@ -2077,6 +2077,25 @@ const ThreadSessionRow = forwardRef<HTMLDivElement, ThreadSessionRowProps>(
             </span>
           </button>
           <span className="session-row__trailing">
+            {thread.scheduledTask ? (
+              <span
+                className={`session-row__timer-icon session-row__timer-icon--${thread.scheduledTask.status}`}
+                data-testid="session-timer-indicator"
+                title={(() => {
+                  const next = thread.scheduledTask.nextRunAt
+                    ? new Date(thread.scheduledTask.nextRunAt).toLocaleString([], {
+                        month: "short",
+                        day: "numeric",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })
+                    : undefined;
+                  return `Scheduled (${thread.scheduledTask.status}): ${thread.scheduledTask.title}${next ? ` · Next: ${next}` : ""}`;
+                })()}
+              >
+                <ClockIcon />
+              </span>
+            ) : null}
             {children.length > 0 && !overlay ? (
               <span
                 className="session-row__child-count"

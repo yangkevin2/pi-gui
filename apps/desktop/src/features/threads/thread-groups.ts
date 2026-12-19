@@ -35,6 +35,12 @@ export interface ThreadListEntry {
   readonly children?: readonly ThreadListEntry[];
   /** Rolled-up status from active side-pane tabs owned by this thread. */
   readonly sidePaneStatus?: "running" | "failed" | "unseen";
+  /** Active or paused scheduled task linked to this thread (as target, origin, or launched run). */
+  readonly scheduledTask?: {
+    readonly status: "active" | "paused";
+    readonly title: string;
+    readonly nextRunAt?: string;
+  };
 }
 
 export interface WorkspaceThreadGroup {
@@ -103,6 +109,43 @@ export function buildThreadSidebarModel(
     }
     return status;
   };
+  const scheduledTaskBySessionId = new Map<
+    string,
+    { readonly status: "active" | "paused"; readonly title: string; readonly nextRunAt?: string }
+  >();
+  const registerScheduled = (
+    sessionId: string | undefined,
+    task: (typeof state.scheduledTasks)[number],
+  ) => {
+    if (!sessionId || task.status !== "active") return;
+    if (scheduledTaskBySessionId.has(sessionId)) return;
+    scheduledTaskBySessionId.set(sessionId, {
+      status: "active",
+      title: task.title,
+      ...(task.nextRunAt ? { nextRunAt: task.nextRunAt } : {}),
+    });
+  };
+  for (const task of state.scheduledTasks) {
+    if (task.status !== "active") continue;
+    if (task.target.kind === "existing-thread") {
+      registerScheduled(task.target.sessionId, task);
+    }
+    registerScheduled(task.originSessionId, task);
+  }
+  const scheduledTaskForEntry = (
+    entry: ThreadListEntry,
+  ): ThreadListEntry["scheduledTask"] => {
+    const direct = scheduledTaskBySessionId.get(entry.session.id);
+    if (direct) return direct;
+    const tabs = state.forkLayout?.sidePaneBySession[sessionThreadKey(entry)]?.tabs;
+    if (!tabs) return undefined;
+    for (const tab of tabs) {
+      const fromSideTab = scheduledTaskBySessionId.get(tab.sessionId);
+      if (fromSideTab) return fromSideTab;
+    }
+    return undefined;
+  };
+
   const hiddenSidePaneKeys = allSidePaneTabKeys(state.forkLayout);
   if (mainSelectedKey) hiddenSidePaneKeys.delete(mainSelectedKey);
   const rawEntries = collectThreadEntries(state)
@@ -114,7 +157,13 @@ export function buildThreadSidebarModel(
     )
     .map((entry) => {
       const sidePaneStatus = sidePaneStatusOf(sessionThreadKey(entry));
-      return sidePaneStatus ? { ...entry, sidePaneStatus } : entry;
+      const scheduledTask = scheduledTaskForEntry(entry);
+      if (!sidePaneStatus && !scheduledTask) return entry;
+      return {
+        ...entry,
+        ...(sidePaneStatus ? { sidePaneStatus } : {}),
+        ...(scheduledTask ? { scheduledTask } : {}),
+      };
     });
   const entries = nestThreads(rawEntries, state.childThreadLinks);
   const categoryIdBySession = state.forkLayout?.categoryIdBySession ?? {};
