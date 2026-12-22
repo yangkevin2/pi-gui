@@ -615,6 +615,7 @@ export default function App() {
     composerRef,
     requiresModelSelection: selectedSessionModelOnboarding.requiresModelSelection,
     openTreeModal,
+    onScrollToLatest: viewport.jumpToLatest,
     handleMentionKeyDown: mentionMenu.handleMentionKeyDown,
     handleSlashKeyDown: slashMenu.handleSlashKeyDown,
     newThreadComposerRef: newThread.composerRef,

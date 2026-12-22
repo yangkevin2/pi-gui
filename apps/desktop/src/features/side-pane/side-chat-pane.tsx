@@ -471,6 +471,9 @@ export function SideChatPane({
     }
     setDraftByKey((current) => ({ ...current, [key]: "" }));
     void api.persistComposerDraft({ target, draft: "" }).catch(() => undefined);
+    if (deliverAs !== "followUp") {
+      viewport.jumpToLatest();
+    }
     void updateSnapshot(setSnapshot, () =>
       api.submitSessionMessage(target, text, deliverAs ? { deliverAs } : undefined),
     ).catch((error: unknown) => {

@@ -38,6 +38,7 @@ interface UseSessionComposerParams {
   readonly composerRef: MutableRefObject<HTMLTextAreaElement | null>;
   readonly requiresModelSelection: boolean;
   readonly openTreeModal: () => void;
+  readonly onScrollToLatest?: () => void;
   readonly handleMentionKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   readonly handleSlashKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   readonly newThreadComposerRef: MutableRefObject<HTMLTextAreaElement | null>;
@@ -61,6 +62,7 @@ export function useSessionComposer(params: UseSessionComposerParams) {
     composerRef,
     requiresModelSelection,
     openTreeModal,
+    onScrollToLatest,
     handleMentionKeyDown,
     handleSlashKeyDown,
     newThreadComposerRef,
@@ -137,6 +139,11 @@ export function useSessionComposer(params: UseSessionComposerParams) {
       ? formatAnnotatedPrompt(sentAnnotations.taken, previousDraft)
       : previousDraft;
     setComposerDraft("");
+    const effectiveDeliverAs =
+      selectedSession.status === "running" ? (options.deliverAs ?? "steer") : undefined;
+    if (effectiveDeliverAs !== "followUp") {
+      onScrollToLatest?.();
+    }
     const submittedIds = new Set(composerAttachments.map((attachment) => attachment.id));
     if (submittedIds.size > 0) {
       setSubmittedAttachmentIds(submittedIds);
@@ -145,9 +152,7 @@ export function useSessionComposer(params: UseSessionComposerParams) {
       const nextState = await updateSnapshot(setSnapshot, () =>
         api.submitComposer(
           text,
-          selectedSession.status === "running"
-            ? { deliverAs: options.deliverAs ?? "steer" }
-            : undefined,
+          effectiveDeliverAs ? { deliverAs: effectiveDeliverAs } : undefined,
         ),
       );
       // A failed send hands the text back as the draft; give back the annotations and the
