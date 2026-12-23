@@ -4748,7 +4748,14 @@ export class DesktopAppStore {
       this.reconcileWorkspaceOnFocus(activeWorkspaceId);
     }
 
-    let marked = this.markSelectedSessionViewedIfVisible();
+    let marked = false;
+    const selectedRef = this.selectedSessionRef();
+    if (this.state.activeView === "threads" && selectedRef) {
+      this.restoredSelectedSessionKeysAwaitingSelection.delete(sessionKey(selectedRef));
+      if (this.markSessionViewed(selectedRef)) {
+        marked = true;
+      }
+    }
     const ownerKey = this.currentSidePaneOwnerKey();
     const activePane = ownerKey ? this.state.forkLayout.sidePaneBySession[ownerKey] : undefined;
     if (activePane?.open && activePane.tabs.length > 0) {
@@ -4757,8 +4764,9 @@ export class DesktopAppStore {
           (tab) => sidePaneTabKey(tab.workspaceId, tab.sessionId) === activePane.activeTabKey,
         ) ?? activePane.tabs[0];
       if (activeTab && this.sessionFromState(activeTab)?.hasUnseenUpdate) {
-        this.markSessionViewed(activeTab);
-        marked = true;
+        if (this.markSessionViewed(activeTab)) {
+          marked = true;
+        }
       }
     }
 
@@ -4965,11 +4973,12 @@ export class DesktopAppStore {
     const key = sessionKey(sessionRef);
     const viewedAt = this.resolveViewedAt(sessionRef, fallbackViewedAt);
     const current = this.sessionState.lastViewedAtBySession.get(key);
-    if (current && current >= viewedAt) {
+    const hasUnseen = Boolean(this.findSessionRecord(sessionRef)?.hasUnseenUpdate);
+    if (current && current >= viewedAt && !hasUnseen) {
       return false;
     }
-
-    this.sessionState.lastViewedAtBySession.set(key, viewedAt);
+    const nextViewedAt = current && current > viewedAt ? current : viewedAt;
+    this.sessionState.lastViewedAtBySession.set(key, nextViewedAt);
     this.state = {
       ...this.state,
       workspaces: this.state.workspaces.map((w) =>
