@@ -41,6 +41,7 @@ import { useMentionMenu } from "../conversation/hooks/use-mention-menu";
 import { useSlashMenu } from "../conversation/hooks/use-slash-menu";
 import { useThreadSearch } from "../conversation/hooks/use-thread-search";
 import { useTimelineViewport } from "../conversation/hooks/use-timeline-viewport";
+import { usePreCompactionHistory } from "../conversation/hooks/use-pre-compaction-history";
 import { useTranscriptAnnotations } from "../conversation/annotations/use-transcript-annotations";
 import type { WorkspaceFileLine } from "../conversation/workspace-file-line";
 import { useExtensionToolLabels } from "../extensions/extension-tool-labels";
@@ -263,13 +264,20 @@ export function SideChatPane({
     return raw.filter((item): item is TimelineTranscriptItem => item.kind !== "pin");
   }, [activeTranscriptRecord]);
 
+  const preCompaction = usePreCompactionHistory({
+    api,
+    workspaceId: activeTab?.workspaceId,
+    sessionId: activeTab?.sessionId,
+    transcript: timelineItems,
+  });
+
   const timelineRows = useMemo(
     () =>
-      buildDisplayTimelineItems(timelineItems, {
+      buildDisplayTimelineItems(preCompaction.combinedTranscript, {
         lastTurnRunning: isRunning,
         runningSince: isRunning ? activeSession?.runningSince : undefined,
       }),
-    [timelineItems, isRunning, activeSession?.runningSince],
+    [preCompaction.combinedTranscript, isRunning, activeSession?.runningSince],
   );
 
   const viewport = useTimelineViewport({
@@ -852,7 +860,7 @@ export function SideChatPane({
             <div className="conversation conversation--thread">
               <ConversationTimeline
                 key={activeTabKey}
-                transcript={timelineItems}
+                transcript={preCompaction.combinedTranscript}
                 running={isRunning}
                 isTranscriptLoading={isTranscriptLoading}
                 transcriptFailed={activeTranscriptFailed}
@@ -877,6 +885,9 @@ export function SideChatPane({
                 }
                 annotations={annotations}
                 platform={api.platform}
+                canLoadPreCompaction={preCompaction.canLoadPreCompaction}
+                loadingPreCompaction={preCompaction.loadingPreCompaction}
+                onLoadPreCompaction={preCompaction.loadPreCompaction}
               />
             </div>
           </section>

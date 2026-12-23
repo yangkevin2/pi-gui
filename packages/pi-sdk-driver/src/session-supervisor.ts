@@ -107,6 +107,7 @@ import {
   toSessionErrorInfo,
   transcriptFromMessages,
   transcriptFromSession,
+  preCompactionTranscriptFromSession,
   transcriptItemFromCardEntry,
   transcriptItemFromPinEntry,
   customMessageTranscriptItem,
@@ -678,6 +679,18 @@ export class SessionSupervisor {
 
     const sessionManager = SessionManager.open(sessionFile);
     return transcriptFromSession(sessionManager, sessionEntry?.updatedAt);
+  }
+
+  async getPreCompactionTranscript(sessionRef: SessionRef): Promise<SessionTranscriptItem[]> {
+    const record = this.records.get(sessionKey(sessionRef));
+    if (record && record.session && !record.closed) {
+      return preCompactionTranscriptFromSession(record.session.sessionManager, record.updatedAt);
+    }
+    const sessionEntry = await this.catalogs.sessions.getSession(sessionRef);
+    const sessionFile = await this.resolveSessionFilePath(sessionRef, sessionEntry);
+    if (!sessionFile) return [];
+    const sessionManager = SessionManager.open(sessionFile);
+    return preCompactionTranscriptFromSession(sessionManager, sessionEntry?.updatedAt);
   }
 
   private async resolveSessionFilePath(

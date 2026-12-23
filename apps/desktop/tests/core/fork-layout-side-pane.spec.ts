@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { SessionDriverEvent } from "@pi-gui/session-driver";
@@ -627,5 +627,109 @@ test("dragging a thread onto another thread in the sidebar nests it, and draggin
     ).not.toHaveAttribute("data-parent-thread", /.+/);
   } finally {
     await harness.close();
+  }
+});
+
+test("compacted threads load pre-compaction history and allow forking from a pre-compaction message", async () => {
+  test.setTimeout(30_000);
+  const userDataDir = await makeUserDataDir();
+  const workspacePath = await makeWorkspace("compaction-history-ws");
+  let mainSessionId = "";
+  let mainWorkspaceId = "";
+
+  const r1 = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const w = await r1.firstWindow();
+    await createNamedThread(w, "Compacted thread");
+    const st = await getDesktopState(w);
+    mainSessionId = st.selectedSessionId;
+    mainWorkspaceId = st.selectedWorkspaceId;
+  } finally {
+    await r1.close();
+  }
+
+  const sf = await sessionFilePathFromCatalog(userDataDir, {
+    workspaceId: mainWorkspaceId,
+    sessionId: mainSessionId,
+  });
+  const existingLines = (await readFile(sf, "utf8")).trim().split("\n");
+  const lastExisting = JSON.parse(existingLines[existingLines.length - 1]!) as { id?: string };
+  const rootParent = lastExisting.id ?? null;
+  const t1 = "2026-12-19T10:00:00.000Z";
+  const t2 = "2026-12-19T10:01:00.000Z";
+  const t3 = "2026-12-19T10:02:00.000Z";
+  const t4 = "2026-12-19T10:03:00.000Z";
+  const t5 = "2026-12-19T10:04:00.000Z";
+  const entries = [
+    {
+      type: "message",
+      id: "pre-u1",
+      parentId: rootParent,
+      timestamp: t1,
+      message: { role: "user", content: [{ type: "text", text: "Early question before compaction" }], timestamp: Date.parse(t1) },
+    },
+    {
+      type: "message",
+      id: "pre-a1",
+      parentId: "pre-u1",
+      timestamp: t2,
+      message: { role: "assistant", content: [{ type: "text", text: "Early answer before compaction" }], stopReason: "stop", timestamp: Date.parse(t2) },
+    },
+    {
+      type: "message",
+      id: "kept-u1",
+      parentId: "pre-a1",
+      timestamp: t3,
+      message: { role: "user", content: [{ type: "text", text: "Recent kept question" }], timestamp: Date.parse(t3) },
+    },
+    {
+      type: "message",
+      id: "kept-a1",
+      parentId: "kept-u1",
+      timestamp: t4,
+      message: { role: "assistant", content: [{ type: "text", text: "Recent kept answer" }], stopReason: "stop", timestamp: Date.parse(t4) },
+    },
+    {
+      type: "compaction",
+      id: "cmp-1",
+      parentId: "kept-a1",
+      timestamp: t5,
+      summary: "Summary of early conversation.",
+      firstKeptEntryId: "kept-u1",
+      tokensBefore: 100000,
+    },
+  ];
+  await appendFile(sf, `${entries.map((e) => JSON.stringify(e)).join("\n")}\n`, "utf8");
+
+  const r2 = await launchDesktop(userDataDir, {
+    initialWorkspaces: [workspacePath],
+    testMode: "background",
+  });
+  try {
+    const w = await r2.firstWindow();
+    // Load earlier pre-compaction messages via the top banner button above the compaction summary.
+    await expect(w.getByTestId("load-pre-compaction")).toBeVisible();
+    await w.getByRole("button", { name: "Load earlier messages before compaction" }).click();
+    await expect(w.locator(".canvas")).toContainText("Early answer before compaction", {
+      timeout: 5_000,
+    });
+    await expect(w.locator(".canvas")).toContainText("Summary of early conversation.");
+
+    // Click "Side chat" on the pre-compaction assistant message ("Early answer before compaction").
+    const preCompactionArticle = w
+      .locator(".canvas article.timeline-item--assistant")
+      .filter({ hasText: "Early answer before compaction" })
+      .first();
+    await preCompactionArticle.getByTestId("side-chat-from-message").click();
+
+    const sidePane = w.getByTestId("side-chat-pane");
+    await expect(sidePane).toBeVisible();
+    await expect(sidePane).toContainText("Early answer before compaction");
+    await expect(sidePane).not.toContainText("Recent kept answer");
+  } finally {
+    await r2.close();
   }
 });

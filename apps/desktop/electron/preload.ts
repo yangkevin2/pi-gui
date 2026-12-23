@@ -72,6 +72,7 @@ import type {
   StartThreadInput,
   ThemePresetId,
   ThreadGrouping,
+  TranscriptMessage,
   WorkspaceSessionTarget,
   CreateScheduledTaskInput,
   UpdateScheduledTaskInput,
@@ -199,6 +200,11 @@ contextBridge.exposeInMainWorld("piApp", {
       desktopIpc.sessionTranscriptRequest,
       target,
     ) as Promise<SelectedTranscriptRecord | null>,
+  getPreCompactionTranscript: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(
+      desktopIpc.preCompactionTranscriptRequest,
+      target,
+    ) as Promise<readonly TranscriptMessage[]>,
   onSessionTranscriptChanged: (listener: (record: SelectedTranscriptRecord) => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: SelectedTranscriptRecord) => {
       listener(payload);

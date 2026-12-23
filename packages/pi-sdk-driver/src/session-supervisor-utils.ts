@@ -373,6 +373,51 @@ export function transcriptFromSession(
   ];
 }
 
+export function preCompactionTranscriptFromSession(
+  sessionManager: Pick<SessionManager, "getBranch">,
+  fallbackTimestamp = nowIso(),
+): SessionTranscriptItem[] {
+  const branch = sessionManager.getBranch();
+  let latestCompactionIndex = -1;
+  for (let i = branch.length - 1; i >= 0; i -= 1) {
+    if (branch[i]?.type === "compaction") {
+      latestCompactionIndex = i;
+      break;
+    }
+  }
+  if (latestCompactionIndex < 0) return [];
+  const latestCompaction = branch[latestCompactionIndex]!;
+  const firstKeptId =
+    "firstKeptEntryId" in latestCompaction && typeof latestCompaction.firstKeptEntryId === "string"
+      ? latestCompaction.firstKeptEntryId
+      : undefined;
+  const cutIndex =
+    firstKeptId !== undefined
+      ? branch.findIndex((entry) => entry.id === firstKeptId)
+      : latestCompactionIndex;
+  const endIndex = cutIndex >= 0 ? Math.min(cutIndex, latestCompactionIndex) : latestCompactionIndex;
+  if (endIndex <= 0) return [];
+
+  const sources: DisplaySource[] = branch
+    .slice(0, endIndex)
+    .flatMap((entry): DisplaySource[] => {
+      if (isExtensionCardEntry(entry)) {
+        return [{ kind: "card", item: transcriptItemFromCardEntry(entry) }];
+      }
+      if (isExtensionPinEntry(entry)) {
+        const item = transcriptItemFromPinEntry(entry);
+        return item.kind === "custom" ? [{ kind: "card", item }] : [];
+      }
+      if (entry.type === "compaction") return [];
+      return sessionEntryToContextMessages(entry).map((message) => ({
+        kind: "message",
+        message: { ...message, id: entry.id },
+      }));
+    });
+
+  return transcriptFromSources(sources, fallbackTimestamp);
+}
+
 function transcriptFromSources(
   sources: readonly DisplaySource[],
   fallbackTimestamp: string,

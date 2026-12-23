@@ -17,6 +17,7 @@ import { canTogglePrimarySidebar } from "./app-shell-utils";
 import { useDesktopCommands } from "./use-desktop-commands";
 import { useRunningLabel } from "../features/conversation/hooks/use-running-label";
 import { useTimelineViewport } from "../features/conversation/hooks/use-timeline-viewport";
+import { usePreCompactionHistory } from "../features/conversation/hooks/use-pre-compaction-history";
 import { buildDisplayTimelineItems } from "../features/conversation/timeline-turns";
 import { useTurnChanges } from "../features/conversation/hooks/use-turn-changes";
 import { restoreTopmostDialogFocus } from "../ui/dialog-focus";
@@ -290,14 +291,25 @@ export default function App() {
     running: selectedSessionRunning,
     workbench,
   });
+  const preCompaction = usePreCompactionHistory({
+    api,
+    workspaceId: selectedWorkspace?.id,
+    sessionId: selectedSession?.id,
+    transcript: pins.timeline,
+  });
   const timelineRows = useMemo(
     () =>
-      buildDisplayTimelineItems(pins.timeline, {
+      buildDisplayTimelineItems(preCompaction.combinedTranscript, {
         lastTurnRunning: selectedSessionRunning,
         runningSince: selectedSessionRunning ? selectedSession?.runningSince : undefined,
         turnChanges: turnChanges.turns,
       }),
-    [pins.timeline, selectedSessionRunning, selectedSession?.runningSince, turnChanges.turns],
+    [
+      preCompaction.combinedTranscript,
+      selectedSessionRunning,
+      selectedSession?.runningSince,
+      turnChanges.turns,
+    ],
   );
   const viewport = useTimelineViewport({
     sessionKey: selectedSessionKey,
@@ -1245,7 +1257,7 @@ export default function App() {
 
                   <ConversationTimeline
                     key={selectedSessionKey}
-                    transcript={pins.timeline}
+                    transcript={preCompaction.combinedTranscript}
                     running={selectedSessionRunning}
                     isTranscriptLoading={isTranscriptLoading}
                     transcriptFailed={transcriptFailed}
@@ -1263,6 +1275,9 @@ export default function App() {
                     scheduledOrigins={scheduledOrigins}
                     annotations={transcriptAnnotations}
                     platform={api?.platform ?? "linux"}
+                    canLoadPreCompaction={preCompaction.canLoadPreCompaction}
+                    loadingPreCompaction={preCompaction.loadingPreCompaction}
+                    onLoadPreCompaction={preCompaction.loadPreCompaction}
                   />
                 </div>
               </section>

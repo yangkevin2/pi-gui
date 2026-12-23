@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -60,6 +61,9 @@ interface ConversationTimelineProps {
   readonly workspacePath?: string;
   readonly annotations?: TranscriptAnnotations;
   readonly platform: NodeJS.Platform;
+  readonly canLoadPreCompaction?: boolean;
+  readonly loadingPreCompaction?: boolean;
+  readonly onLoadPreCompaction?: () => void;
 }
 const NO_MARKERS: readonly AnnotationMarker[] = [];
 export function ConversationTimeline({
@@ -81,8 +85,41 @@ export function ConversationTimeline({
   workspacePath,
   annotations,
   platform,
+  canLoadPreCompaction = false,
+  loadingPreCompaction = false,
+  onLoadPreCompaction,
 }: ConversationTimelineProps) {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const preCompactionSentinelRef = useRef<HTMLDivElement | null>(null);
+  const paneNodeRef = useRef<HTMLDivElement | null>(null);
+  const attachPane = useCallback(
+    (node: HTMLDivElement | null) => {
+      paneNodeRef.current = node;
+      viewport.attachPane(node);
+    },
+    [viewport],
+  );
+
+  useEffect(() => {
+    if (!canLoadPreCompaction || loadingPreCompaction || !onLoadPreCompaction) return;
+    const root = paneNodeRef.current;
+    if (!root) return;
+    let armed = false;
+    const armTimer = window.setTimeout(() => {
+      armed = true;
+    }, 300);
+    const onScroll = () => {
+      if (!armed) return;
+      if (root.scrollTop <= 24) {
+        onLoadPreCompaction();
+      }
+    };
+    root.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(armTimer);
+      root.removeEventListener("scroll", onScroll);
+    };
+  }, [canLoadPreCompaction, loadingPreCompaction, onLoadPreCompaction]);
   const annotationSelection = useAnnotationSelection({
     paneRef: surfaceRef,
     annotations,
@@ -146,9 +183,27 @@ export function ConversationTimeline({
           <div
             className="timeline-pane timeline-pane--thread"
             data-testid="timeline-pane"
-            ref={viewport.attachPane}
+            ref={attachPane}
             tabIndex={0}
           >
+            {canLoadPreCompaction && onLoadPreCompaction ? (
+              <div
+                className="timeline__pre-compaction"
+                data-testid="load-pre-compaction"
+                ref={preCompactionSentinelRef}
+              >
+                <button
+                  type="button"
+                  className="timeline__pre-compaction-btn"
+                  disabled={loadingPreCompaction}
+                  onClick={onLoadPreCompaction}
+                >
+                  {loadingPreCompaction
+                    ? "Loading earlier messages before compaction…"
+                    : "Load earlier messages before compaction"}
+                </button>
+              </div>
+            ) : null}
             {transcriptFailed ? (
               <div className="timeline" data-testid="transcript">
                 <TranscriptHydrateError

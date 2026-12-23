@@ -24,6 +24,7 @@ interface ForkModalState {
   readonly open: boolean;
   readonly submitting: boolean;
   readonly sourceMessageIndex: number;
+  readonly sourceMessageId?: string;
   readonly messagePreview?: string;
   readonly error?: string;
 }
@@ -169,7 +170,7 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
   }, []);
 
   const openForkModal = useCallback(
-    (sourceMessageIndex: number, preview?: string) => {
+    (sourceMessageIndex: number, preview?: string, sourceMessageId?: string) => {
       if (!api || !selectedWorkspace || !selectedSession) {
         return;
       }
@@ -178,6 +179,7 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
         open: true,
         submitting: false,
         sourceMessageIndex,
+        sourceMessageId,
         messagePreview: trimmed ? trimmed.slice(0, 280) : undefined,
       });
     },
@@ -198,6 +200,9 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
         sourceSessionId: selectedSession.id,
         rootWorkspaceId,
         environment,
+        ...(forkModalState.sourceMessageId
+          ? { sourceMessageId: forkModalState.sourceMessageId }
+          : {}),
         sourceMessageIndex: forkModalState.sourceMessageIndex,
         position: "after",
         ...(openInSidePane ? { openInSidePane: true } : {}),
@@ -225,6 +230,7 @@ export function useTreeForkModals(params: UseTreeForkModalsParams) {
     [
       api,
       forkModalState.sourceMessageIndex,
+      forkModalState.sourceMessageId,
       selectedSession,
       selectedWorkspace,
       snapshot,

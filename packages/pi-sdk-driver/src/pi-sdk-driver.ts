@@ -187,6 +187,10 @@ export class PiSdkDriver implements SessionDriver {
     return this.supervisor.getTranscript(sessionRef);
   }
 
+  getPreCompactionTranscript(sessionRef: SessionRef) {
+    return this.supervisor.getPreCompactionTranscript(sessionRef);
+  }
+
   getSessionSchemaInfo(sessionRef: SessionRef) {
     return this.supervisor.getSessionSchemaInfo(sessionRef);
   }

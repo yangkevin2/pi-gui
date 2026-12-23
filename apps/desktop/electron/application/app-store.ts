@@ -1021,6 +1021,18 @@ export class DesktopAppStore {
     );
   }
 
+  async getPreCompactionTranscript(
+    target: WorkspaceSessionTarget,
+  ): Promise<readonly TranscriptMessage[]> {
+    await this.initialize();
+    const sessionRef = toSessionRef(target);
+    const items = timelineFromDriverTranscript(
+      await this.driver.getPreCompactionTranscript(sessionRef),
+      extensionToolLabels(this.runtimeByWorkspace.get(sessionRef.workspaceId)),
+    );
+    return transcriptForWindow(sessionRef, items);
+  }
+
   subscribeToSessionTranscript(
     listener: (record: SelectedTranscriptRecord) => void,
   ): () => void {

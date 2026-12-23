@@ -47,6 +47,7 @@ import type {
   StartThreadInput,
   ThemePresetId,
   ThreadGrouping,
+  TranscriptMessage,
   WorkspaceSessionTarget,
   CreateScheduledTaskInput,
   UpdateScheduledTaskInput,
@@ -125,6 +126,7 @@ export const desktopIpc = {
   selectedTranscriptResend: "pi-gui:selected-transcript-resend",
   sessionTranscriptRequest: "pi-gui:session-transcript-request",
   sessionTranscriptChanged: "pi-gui:session-transcript-changed",
+  preCompactionTranscriptRequest: "pi-gui:pre-compaction-transcript-request",
   submitSessionMessage: "pi-gui:submit-session-message",
   cancelSessionRun: "pi-gui:cancel-session-run",
   steerSessionQueuedMessage: "pi-gui:steer-session-queued-message",
@@ -754,6 +756,7 @@ export interface PiDesktopApi {
   onSelectedTranscriptChanged(listener: PiDesktopSelectedTranscriptListener): () => void;
   resendSelectedTranscript(): void;
   getSessionTranscript(target: WorkspaceSessionTarget): Promise<SelectedTranscriptRecord | null>;
+  getPreCompactionTranscript(target: WorkspaceSessionTarget): Promise<readonly TranscriptMessage[]>;
   onSessionTranscriptChanged(
     listener: (record: SelectedTranscriptRecord) => void,
   ): () => void;
