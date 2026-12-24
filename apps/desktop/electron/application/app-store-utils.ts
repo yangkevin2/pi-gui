@@ -278,6 +278,7 @@ function buildSessionRecord(
       transcript,
     ),
     config: sessionConfigBySession.get(key),
+    sessionFilePath: session.sessionFilePath,
   };
 }
 

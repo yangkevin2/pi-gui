@@ -126,6 +126,7 @@ type ConversationOwner = Pick<
   | "setSessionThinkingLevel"
   | "getSessionTranscript"
   | "getPreCompactionTranscript"
+  | "getSessionFilePath"
   | "createThreadCategory"
   | "renameThreadCategory"
   | "deleteThreadCategory"
@@ -350,6 +351,10 @@ export function registerDesktopIpc({
   ipcMain.handle(desktopIpc.preCompactionTranscriptRequest, (event, rawTarget: unknown) => {
     windows.windowForSender(event.sender);
     return owners.conversation.getPreCompactionTranscript(expectSessionTarget(rawTarget));
+  });
+  ipcMain.handle(desktopIpc.sessionFilePathRequest, (event, rawTarget: unknown) => {
+    windows.windowForSender(event.sender);
+    return owners.conversation.getSessionFilePath(expectSessionTarget(rawTarget));
   });
   ipcMain.handle(
     desktopIpc.submitSessionMessage,

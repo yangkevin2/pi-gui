@@ -27,7 +27,8 @@ export type ThreadActionId =
   | "restore-thread"
   | "mark-read"
   | "scheduled-task"
-  | "copy-session-id";
+  | "copy-session-id"
+  | "copy-session-file-path";
 
 export interface ThreadAction {
   readonly id: ThreadActionId;
@@ -53,6 +54,7 @@ export interface ThreadActionHandlers {
   readonly markRead: (subject: ThreadActionSubject) => void;
   readonly openScheduledTask: (subject: ThreadActionSubject) => void;
   readonly copySessionId: (subject: ThreadActionSubject) => void;
+  readonly copySessionFilePath: (subject: ThreadActionSubject) => void;
   readonly openInSidePane?: (subject: ThreadActionSubject) => void;
   readonly categories?: readonly ThreadCategory[];
   readonly currentCategoryId?: (subject: ThreadActionSubject) => string | undefined;
@@ -146,6 +148,12 @@ export function buildThreadActions(
       title: "Copy session ID",
       icon: <CopyIcon />,
       run: () => handlers.copySessionId(subject),
+    },
+    {
+      id: "copy-session-file-path",
+      title: "Copy log path",
+      icon: <CopyIcon />,
+      run: () => handlers.copySessionFilePath(subject),
     },
   );
   return actions;

@@ -120,6 +120,7 @@ export interface SessionRecord {
   readonly runningSince?: string;
   readonly hasUnseenUpdate: boolean;
   readonly config?: SessionConfig;
+  readonly sessionFilePath?: string;
 }
 
 export type OrchestrationChildThreadStatus =

@@ -7,6 +7,7 @@ interface TopbarProps {
   readonly activeView: AppView;
   readonly sessionTitle?: string;
   readonly sessionId?: string;
+  readonly sessionFilePath?: string;
   readonly children?: ReactNode;
   readonly rootWorkspace: WorkspaceRecord | undefined;
   readonly selectedWorkspace: WorkspaceRecord | undefined;
@@ -23,6 +24,7 @@ export function Topbar({
   activeView,
   sessionTitle,
   sessionId,
+  sessionFilePath,
   children,
   rootWorkspace,
   selectedWorkspace,
@@ -34,8 +36,10 @@ export function Topbar({
   onTogglePanel,
 }: TopbarProps) {
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedPath, setCopiedPath] = useState(false);
   useEffect(() => {
     setCopiedId(false);
+    setCopiedPath(false);
   }, [sessionId]);
 
   const handleCopySessionId = () => {
@@ -48,6 +52,27 @@ export function Topbar({
       })
       .catch((error: unknown) => {
         console.error("[renderer] copy sessionId failed", error);
+      });
+  };
+
+  const handleCopySessionPath = () => {
+    if (!sessionId || !selectedWorkspace) return;
+    void Promise.resolve(
+      sessionFilePath ??
+        api.getSessionFilePath({
+          workspaceId: selectedWorkspace.id,
+          sessionId,
+        }),
+    )
+      .then((filePath) => {
+        if (!filePath) return;
+        return navigator.clipboard.writeText(filePath).then(() => {
+          setCopiedPath(true);
+          window.setTimeout(() => setCopiedPath(false), 1500);
+        });
+      })
+      .catch((error: unknown) => {
+        console.error("[renderer] copy sessionFilePath failed", error);
       });
   };
 
@@ -86,16 +111,34 @@ export function Topbar({
               {sessionTitle}
             </h1>
             {sessionId ? (
-              <button
-                type="button"
-                className="topbar__thread-id"
-                data-testid="topbar-thread-id"
-                title={copiedId ? "Copied thread ID" : `Copy thread ID: ${sessionId}`}
-                onClick={handleCopySessionId}
-              >
-                <span>{sessionId.slice(0, 8)}</span>
-                {copiedId ? <CheckIcon /> : <CopyIcon />}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="topbar__thread-id"
+                  data-testid="topbar-thread-id"
+                  title={copiedId ? "Copied thread ID" : `Copy thread ID: ${sessionId}`}
+                  onClick={handleCopySessionId}
+                >
+                  <span>{sessionId.slice(0, 8)}</span>
+                  {copiedId ? <CheckIcon /> : <CopyIcon />}
+                </button>
+                <button
+                  type="button"
+                  className="topbar__thread-id"
+                  data-testid="topbar-thread-log-path"
+                  title={
+                    copiedPath
+                      ? "Copied log path"
+                      : sessionFilePath
+                        ? `Copy log path: ${sessionFilePath}`
+                        : "Copy thread log path"
+                  }
+                  onClick={handleCopySessionPath}
+                >
+                  <span>Log</span>
+                  {copiedPath ? <CheckIcon /> : <CopyIcon />}
+                </button>
+              </>
             ) : null}
           </>
         ) : activeView === "threads" && checkoutLabel ? (

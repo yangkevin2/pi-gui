@@ -168,6 +168,7 @@ export function SideChatPane({
   const [forking, setForking] = useState(false);
   const [forkError, setForkError] = useState<string | null>(null);
   const [copiedSideId, setCopiedSideId] = useState(false);
+  const [copiedSidePath, setCopiedSidePath] = useState(false);
   const [draggedTabKey, setDraggedTabKey] = useState<string | null>(null);
   const [dragOrderKeys, setDragOrderKeys] = useState<readonly string[] | null>(null);
   const dragCommittedRef = useRef(false);
@@ -794,6 +795,40 @@ export function SideChatPane({
               >
                 <span>{activeTab.sessionId.slice(0, 8)}</span>
                 {copiedSideId ? <CheckIcon /> : <CopyIcon />}
+              </button>
+              <button
+                type="button"
+                className="topbar__thread-id side-chat-pane__thread-id"
+                data-testid="side-pane-thread-log-path"
+                title={
+                  copiedSidePath
+                    ? "Copied log path"
+                    : activeSession?.sessionFilePath
+                      ? `Copy log path: ${activeSession.sessionFilePath}`
+                      : "Copy side thread log path"
+                }
+                onClick={() => {
+                  void Promise.resolve(
+                    activeSession?.sessionFilePath ??
+                      api.getSessionFilePath({
+                        workspaceId: activeTab.workspaceId,
+                        sessionId: activeTab.sessionId,
+                      }),
+                  )
+                    .then((filePath) => {
+                      if (!filePath) return;
+                      return navigator.clipboard.writeText(filePath).then(() => {
+                        setCopiedSidePath(true);
+                        window.setTimeout(() => setCopiedSidePath(false), 1500);
+                      });
+                    })
+                    .catch((error: unknown) => {
+                      console.error("[renderer] copy side sessionFilePath failed", error);
+                    });
+                }}
+              >
+                <span>Log</span>
+                {copiedSidePath ? <CheckIcon /> : <CopyIcon />}
               </button>
               <button
                 type="button"

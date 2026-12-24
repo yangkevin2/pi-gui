@@ -127,6 +127,7 @@ export const desktopIpc = {
   sessionTranscriptRequest: "pi-gui:session-transcript-request",
   sessionTranscriptChanged: "pi-gui:session-transcript-changed",
   preCompactionTranscriptRequest: "pi-gui:pre-compaction-transcript-request",
+  sessionFilePathRequest: "pi-gui:session-file-path-request",
   submitSessionMessage: "pi-gui:submit-session-message",
   cancelSessionRun: "pi-gui:cancel-session-run",
   steerSessionQueuedMessage: "pi-gui:steer-session-queued-message",
@@ -757,6 +758,7 @@ export interface PiDesktopApi {
   resendSelectedTranscript(): void;
   getSessionTranscript(target: WorkspaceSessionTarget): Promise<SelectedTranscriptRecord | null>;
   getPreCompactionTranscript(target: WorkspaceSessionTarget): Promise<readonly TranscriptMessage[]>;
+  getSessionFilePath(target: WorkspaceSessionTarget): Promise<string | null>;
   onSessionTranscriptChanged(
     listener: (record: SelectedTranscriptRecord) => void,
   ): () => void;

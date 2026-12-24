@@ -161,6 +161,23 @@ export function useThreadActions({
         console.error("[renderer] navigator.clipboard.writeText failed", error);
       });
     },
+    copySessionFilePath: (subject) => {
+      void Promise.resolve(
+        subject.session.sessionFilePath ??
+          api?.getSessionFilePath({
+            workspaceId: subject.workspaceId,
+            sessionId: subject.session.id,
+          }) ??
+          null,
+      )
+        .then((filePath) => {
+          if (!filePath) return;
+          return navigator.clipboard.writeText(filePath);
+        })
+        .catch((error: unknown) => {
+          console.error("[renderer] copySessionFilePath failed", error);
+        });
+    },
     openInSidePane: (subject) =>
       mutate((desktopApi) => desktopApi.openThreadInSidePane(targetFor(subject))),
     categories: forkLayout?.categories ?? [],

@@ -205,6 +205,8 @@ contextBridge.exposeInMainWorld("piApp", {
       desktopIpc.preCompactionTranscriptRequest,
       target,
     ) as Promise<readonly TranscriptMessage[]>,
+  getSessionFilePath: (target: WorkspaceSessionTarget) =>
+    ipcRenderer.invoke(desktopIpc.sessionFilePathRequest, target) as Promise<string | null>,
   onSessionTranscriptChanged: (listener: (record: SelectedTranscriptRecord) => void) => {
     const handle = (_event: Electron.IpcRendererEvent, payload: SelectedTranscriptRecord) => {
       listener(payload);

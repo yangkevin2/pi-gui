@@ -1033,6 +1033,12 @@ export class DesktopAppStore {
     return transcriptForWindow(sessionRef, items);
   }
 
+  async getSessionFilePath(target: WorkspaceSessionTarget): Promise<string | null> {
+    await this.initialize();
+    const filePath = await this.driver.getSessionFilePath(toSessionRef(target));
+    return filePath ?? null;
+  }
+
   subscribeToSessionTranscript(
     listener: (record: SelectedTranscriptRecord) => void,
   ): () => void {
