@@ -733,3 +733,51 @@ test("compacted threads load pre-compaction history and allow forking from a pre
     await r2.close();
   }
 });
+
+test("new thread composer draft persists per project across switching threads and projects", async () => {
+  test.setTimeout(30_000);
+  const userDataDir = await makeUserDataDir();
+  const wsA = await makeWorkspace("draft-project-a");
+  const wsB = await makeWorkspace("draft-project-b");
+  const harness = await launchDesktop(userDataDir, {
+    initialWorkspaces: [wsA, wsB],
+    testMode: "background",
+  });
+  try {
+    const w = await harness.firstWindow();
+    const state = await getDesktopState(w);
+    const idA = state.workspaces.find((ws) => ws.path === wsA)!.id;
+    const idB = state.workspaces.find((ws) => ws.path === wsB)!.id;
+
+    // Create an existing thread in project A so we can click away to it.
+    await createNamedThread(w, "Existing thread A");
+    const existingSessionId = (await getDesktopState(w)).selectedSessionId;
+
+    // Open New thread for project A and type a draft without sending.
+    await w.getByRole("button", { name: "New thread" }).first().click();
+    const composer = w.getByTestId("new-thread-composer");
+    const workspaceSelect = w.locator("select.new-thread__workspace");
+    await expect(composer).toBeVisible();
+    await workspaceSelect.selectOption(idA);
+    await composer.fill("Draft for project A");
+
+    // Click away to the existing thread, then click back to New thread for project A.
+    await w.locator(`.sidebar [data-session-id="${existingSessionId}"]`).click();
+    await expect(w.getByTestId("composer")).toBeVisible();
+    await w.getByRole("button", { name: "New thread" }).first().click();
+    await expect(composer).toHaveValue("Draft for project A");
+
+    // Switch to project B's New thread: should be empty, then store project B's own draft.
+    await workspaceSelect.selectOption(idB);
+    await expect(composer).toHaveValue("");
+    await composer.fill("Draft for project B");
+
+    // Switching back to project A restores project A's draft; back to B restores B's draft.
+    await workspaceSelect.selectOption(idA);
+    await expect(composer).toHaveValue("Draft for project A");
+    await workspaceSelect.selectOption(idB);
+    await expect(composer).toHaveValue("Draft for project B");
+  } finally {
+    await harness.close();
+  }
+});
